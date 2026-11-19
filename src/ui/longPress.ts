@@ -1,5 +1,6 @@
-import type { Component } from "obsidian";
+import type { App, Component, WorkspaceLeaf } from "obsidian";
 import { displayTooltip } from "obsidian";
+import { showFileMenu } from "src/utils";
 
 /** Press duration after which a tooltip is shown instead of a click. */
 export const LONG_PRESS_MS = 500;
@@ -7,6 +8,10 @@ export const LONG_PRESS_MS = 500;
 export const MOVE_TOLERANCE_PX = 10;
 /** Icon buttons whose label is shown on a long press. */
 const TOOLTIP_TARGET = ".clickable-icon[aria-label]";
+/** File rows whose file menu is shown on a long press. */
+const FILE_TARGET = ".nav-file-title[data-path]";
+/** Buttons inside a file row take precedence, as `closest` finds them first. */
+const LONG_PRESS_TARGET = `${TOOLTIP_TARGET}, ${FILE_TARGET}`;
 
 type SetTimer = (callback: () => void, ms: number) => number;
 type ClearTimer = (id: number) => void;
@@ -59,9 +64,14 @@ export class LongPressTracker<T> {
         this.press = undefined;
     }
 
-    /** Treats `target` as long-pressed, e.g. on a native long-press gesture. */
+    /**
+     * Treats `target` as long-pressed, e.g. on a native long-press gesture.
+     * The timer and the native gesture may both fire for one press, so a
+     * repeated call for the same target is ignored.
+     */
     fire(target: T): void {
         this.cancel();
+        if (this.fired === target) return;
         this.fired = target;
         this.onLongPress(target);
     }
@@ -74,28 +84,50 @@ export class LongPressTracker<T> {
     }
 }
 
+/** Where a long-pressed file row opens its file menu. */
+export interface FileMenuContext {
+    app: App;
+    leaf: WorkspaceLeaf;
+    /** Menu source passed to `file-menu` listeners, e.g. `git-source-control`. */
+    source: string;
+}
+
 /**
- * Shows the label of an icon button as a tooltip when it is pressed for a
- * while. Touch devices have no hover, so the `aria-label` tooltips that
- * desktop shows are otherwise unreachable. Listeners are registered on
- * `component`, so they are removed when it unloads.
+ * Handles long presses on touch devices, which have no hover and no right
+ * click: an icon button shows its `aria-label` as a tooltip, and a file row
+ * opens its file menu, as a right click does on desktop. Listeners are
+ * registered on `component`, so they are removed when it unloads.
  */
-export function registerLongPressTooltips(
+export function registerLongPress(
     component: Component,
-    containerEl: HTMLElement
+    containerEl: HTMLElement,
+    fileMenu: FileMenuContext
 ): void {
     const tracker = new LongPressTracker<HTMLElement>((el) => {
-        const label = el.getAttribute("aria-label");
-        if (label) displayTooltip(el, label);
+        if (el.matches(TOOLTIP_TARGET)) {
+            const label = el.getAttribute("aria-label");
+            if (label) displayTooltip(el, label);
+            return;
+        }
+        const path = el.getAttribute("data-path");
+        if (!path) return;
+        const rect = el.getBoundingClientRect();
+        showFileMenu(
+            fileMenu.app,
+            { x: rect.left, y: rect.bottom },
+            path,
+            fileMenu.leaf,
+            fileMenu.source
+        );
     });
-    const buttonOf = (evt: Event): HTMLElement | null =>
+    const targetOf = (evt: Event): HTMLElement | null =>
         evt.target instanceof Element
-            ? evt.target.closest<HTMLElement>(TOOLTIP_TARGET)
+            ? evt.target.closest<HTMLElement>(LONG_PRESS_TARGET)
             : null;
 
     component.registerDomEvent(containerEl, "pointerdown", (evt) => {
-        const button = buttonOf(evt);
-        if (button) tracker.down(button, evt.clientX, evt.clientY);
+        const target = targetOf(evt);
+        if (target) tracker.down(target, evt.clientX, evt.clientY);
         else tracker.cancel();
     });
     component.registerDomEvent(containerEl, "pointermove", (evt) =>
@@ -107,17 +139,17 @@ export function registerLongPressTooltips(
     component.registerDomEvent(containerEl, "pointercancel", () =>
         tracker.cancel()
     );
-    // Capture, so the long press doesn't also open a file row's menu or
-    // trigger the button's own handlers.
+    // Capture, so a long-pressed button doesn't also open its row's menu or
+    // trigger its own handlers.
     component.registerDomEvent(
         containerEl,
         "contextmenu",
         (evt) => {
-            const button = buttonOf(evt);
-            if (!button) return;
+            const target = targetOf(evt);
+            if (!target) return;
             evt.preventDefault();
             evt.stopPropagation();
-            tracker.fire(button);
+            tracker.fire(target);
         },
         { capture: true }
     );
@@ -125,8 +157,8 @@ export function registerLongPressTooltips(
         containerEl,
         "click",
         (evt) => {
-            const button = buttonOf(evt);
-            if (button && tracker.consumeClick(button)) {
+            const target = targetOf(evt);
+            if (target && tracker.consumeClick(target)) {
                 evt.preventDefault();
                 evt.stopPropagation();
             }

@@ -3,7 +3,7 @@ import {
     LONG_PRESS_MS,
     LongPressTracker,
     MOVE_TOLERANCE_PX,
-} from "../../src/ui/longPressTooltip";
+} from "../../src/ui/longPress";
 
 function createTracker() {
     vi.useFakeTimers();
@@ -63,6 +63,16 @@ describe("LongPressTracker", () => {
 
         expect(tracker.consumeClick("discard")).toBe(false);
         expect(tracker.consumeClick("stage")).toBe(false);
+    });
+
+    it("reports a press only once when the timer and the native gesture both fire", () => {
+        const { tracker, onLongPress } = createTracker();
+
+        tracker.down("row", 0, 0);
+        vi.advanceTimersByTime(LONG_PRESS_MS);
+        tracker.fire("row");
+
+        expect(onLongPress).toHaveBeenCalledOnce();
     });
 
     it("forgets an unconsumed long press on the next press", () => {
