@@ -1,9 +1,10 @@
 import type { HoverParent, HoverPopover, WorkspaceLeaf } from "obsidian";
-import { ItemView } from "obsidian";
+import { ItemView, Platform } from "obsidian";
 import { SOURCE_CONTROL_VIEW_CONFIG } from "src/constants";
 import type ObsidianGit from "src/main";
 import SourceControlViewComponent from "./sourceControl.svelte";
 import { mount, unmount } from "svelte";
+import { registerLongPressTooltips } from "../longPressTooltip";
 
 export default class GitView extends ItemView implements HoverParent {
     plugin: ObsidianGit;
@@ -49,6 +50,9 @@ export default class GitView extends ItemView implements HoverParent {
     }
 
     async onOpen(): Promise<void> {
+        if (Platform.isMobile) {
+            registerLongPressTooltips(this, this.contentEl);
+        }
         await this.reload();
         return super.onOpen();
     }

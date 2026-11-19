@@ -148,6 +148,7 @@ export function normalizePath(path: string): string {
 
 export function setIcon(): void {}
 export function setTooltip(): void {}
+export function displayTooltip(): void {}
 
 export type Debouncer<T extends unknown[], V> = {
     (...args: T): Debouncer<T, V>;
