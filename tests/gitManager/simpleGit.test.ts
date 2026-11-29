@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "fs";
+import { tmpdir } from "os";
 import path from "path";
 import {
     simpleGit,
@@ -762,6 +770,357 @@ describe("SimpleGit.pull", () => {
         expect(plugin.app.workspace.trigger).not.toHaveBeenCalledWith(
             "obsidian-git:head-change"
         );
+    });
+
+    it("skips invoking git rebase when the local branch is strictly ahead of upstream", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await repo.appendAndCommit("note.md", "local\n", "local commit");
+        repo.write("note.md", "base\nlocal\ndirty\n");
+        const headBefore = await repo.head();
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "enabled";
+        plugin.settings.mergeStrategy = "none";
+        const rebaseSpy = vi.spyOn(manager.git, "rebase");
+
+        const changes = await manager.pull();
+
+        expect(changes).toEqual({ status: "up-to-date" });
+        expect(rebaseSpy).not.toHaveBeenCalled();
+        expect(await repo.head()).toBe(headBefore);
+        expect(readFileSync(path.join(repo.repoPath, "note.md"), "utf8")).toBe(
+            "base\nlocal\ndirty\n"
+        );
+        expect(await repo.raw(["stash", "list"])).toBe("");
+        expect(plugin.app.workspace.trigger).not.toHaveBeenCalledWith(
+            "obsidian-git:head-change"
+        );
+    });
+
+    it("pushes ahead-only commits in commitAndSync without calling git rebase", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await repo.appendAndCommit("note.md", "ahead\n", "ahead commit");
+        repo.write("extra.md", "extra\n");
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "enabled";
+        plugin.settings.mergeStrategy = "none";
+        plugin.settings.pullBeforePush = true;
+        plugin.settings.disablePush = false;
+        plugin.settings.autoCommitGlobMode = "exclude";
+        plugin.settings.autoCommitGlobs = "";
+        plugin.settings.commitMessage = "vault backup";
+        plugin.updateCachedStatus = vi.fn(async () => manager.status());
+        plugin.isAllInitialized = vi.fn().mockResolvedValue(true);
+        plugin.tools = {
+            hasTooBigFiles: vi.fn().mockResolvedValue(false),
+        } as unknown as typeof plugin.tools;
+        plugin.displayMessage = vi.fn();
+        const rebaseSpy = vi.spyOn(manager.git, "rebase");
+        const actions = new GitActions(plugin);
+
+        const result = await actions.commitAndSync({ fromAutoBackup: false });
+
+        expect(result).toEqual({
+            status: "success",
+            value: {
+                status: "synced",
+                commit: { status: "committed", files: 1 },
+            },
+        });
+        expect(rebaseSpy).not.toHaveBeenCalled();
+        expect(await repo.unpushedCount()).toBe(0);
+    });
+
+    it("resets an ahead-only branch back to upstream when sync method is reset", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        const remoteHead = await repo.head();
+        await repo.appendAndCommit("note.md", "local\n", "local commit");
+        plugin.settings.syncMethod = "reset";
+
+        const changes = await manager.pull();
+
+        expect(changes).toMatchObject({ status: "updated" });
+        expect(await repo.head()).toBe(remoteHead);
+        expect(readFileSync(path.join(repo.repoPath, "note.md"), "utf8")).toBe(
+            "base\nlocal\n"
+        );
+    });
+
+    it("still invokes rebase when a rebase-merge directory already exists on an ahead-only branch", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await repo.appendAndCommit("note.md", "local\n", "local commit");
+        const rebaseDir = path.join(repo.repoPath, ".git", "rebase-merge");
+        mkdirSync(rebaseDir, { recursive: true });
+        writeFileSync(path.join(rebaseDir, "autostash"), await repo.head());
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "enabled";
+
+        await expect(manager.pull()).rejects.toThrow();
+    });
+
+    it("does not return up-to-date on an ahead-only branch when the index has unmerged entries", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        repo.write("note.md", "base\nstash-side\n");
+        await repo.raw(["stash", "push"]);
+        await repo.appendAndCommit("note.md", "local-side\n", "local commit");
+        await repo.raw(["stash", "apply"]).catch(() => undefined);
+        expect(
+            (await repo.raw(["ls-files", "-u", "-z"])).length
+        ).toBeGreaterThan(0);
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "enabled";
+
+        await expect(manager.pull()).rejects.toMatchObject({
+            name: "GitConflictError",
+            files: ["note.md"],
+        });
+    });
+
+    it("does not skip rebase when ahead-only local history contains a merge commit", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await repo.git.checkoutLocalBranch("side");
+        await repo.writeAndCommit("side.md", "side\n", "side commit");
+        await repo.git.checkout("main");
+        await repo.writeAndCommit("main.md", "main\n", "main commit");
+        await repo.raw(["merge", "--no-ff", "-m", "merge side", "side"]);
+
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "disabled";
+        plugin.settings.mergeStrategy = "none";
+        const rebaseSpy = vi.spyOn(manager.git, "rebase");
+
+        await expect(manager.pull()).resolves.toMatchObject({
+            status: "updated",
+        });
+        expect(rebaseSpy).toHaveBeenCalledTimes(1);
+        expect(
+            Number.parseInt(
+                await repo.raw([
+                    "rev-list",
+                    "--count",
+                    "--merges",
+                    "origin/main..HEAD",
+                ]),
+                10
+            )
+        ).toBe(0);
+    });
+
+    it("handles shallow clones safely when local is ahead and when shallow history truncates ancestry", async () => {
+        const { repo: originRepo } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await originRepo.appendAndCommit("note.md", "c2\n", "commit 2");
+        await originRepo.git.push(["--quiet"]);
+
+        const shallowDir = mkdtempSync(
+            path.join(tmpdir(), "obsidian-git-shallow-")
+        );
+        try {
+            await simpleGit({
+                unsafe: { allowUnsafeProtocolOverride: true },
+            }).clone(`file://${originRepo.remotePath}`, shallowDir, [
+                "--depth=1",
+                "--no-local",
+            ]);
+            const shallowGit = simpleGit({ baseDir: shallowDir });
+            await shallowGit.addConfig("user.name", "Test");
+            await shallowGit.addConfig("user.email", "test@example.com");
+            writeFileSync(path.join(shallowDir, "local.md"), "ahead\n");
+            await shallowGit.add(["local.md"]);
+            await shallowGit.commit("local ahead");
+
+            const shallowManager = createManager(shallowDir, shallowGit);
+            shallowManager.plugin.settings.syncMethod = "rebase";
+            shallowManager.plugin.settings.rebaseAutoStash = "enabled";
+            shallowManager.plugin.settings.mergeStrategy = "none";
+            const rebaseSpy = vi.spyOn(shallowManager.git, "rebase");
+
+            // Local still contains origin/main within the shallow boundary.
+            await expect(shallowManager.pull()).resolves.toEqual({
+                status: "up-to-date",
+            });
+            expect(rebaseSpy).not.toHaveBeenCalled();
+
+            // Advance remote with an unrelated commit and fetch at depth=1 so ancestry is truncated.
+            await originRepo.appendAndCommit("remote.md", "r1\n", "r1");
+            await originRepo.appendAndCommit("remote.md", "r2\n", "r2");
+            await originRepo.git.push(["--quiet"]);
+            await shallowGit.raw(["fetch", "--depth=1", "origin", "main"]);
+
+            // Truncated local shallow history triggers rebase, which fetches and replays local commit on top of remote.
+            await expect(shallowManager.pull()).resolves.toMatchObject({
+                status: "updated",
+                files: [{ path: "remote.md" }],
+            });
+            expect(rebaseSpy).toHaveBeenCalled();
+            expect((await shallowGit.show(["HEAD:local.md"])).trim()).toBe(
+                "ahead"
+            );
+            expect((await shallowGit.show(["HEAD:remote.md"])).trim()).toBe(
+                "r1\nr2"
+            );
+        } finally {
+            rmSync(shallowDir, { recursive: true, force: true });
+        }
+    });
+
+    it("does not skip rebase if the local branch resets behind upstream during fetch", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        const behindCommit = await repo.head();
+        await repo.appendAndCommit("note.md", "c1\n", "shared remote commit");
+        await repo.git.push(["--quiet"]);
+        await repo.appendAndCommit("note.md", "ahead\n", "ahead commit");
+
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "disabled";
+        plugin.settings.mergeStrategy = "none";
+        const rebaseSpy = vi.spyOn(manager.git, "rebase");
+        const origFetch = manager.git.fetch.bind(manager.git);
+        vi.spyOn(manager.git, "fetch").mockImplementation(() =>
+            Object.assign(
+                origFetch().then(async (res) => {
+                    await repo.raw(["reset", "--hard", behindCommit]);
+                    return res;
+                }),
+                manager.git
+            )
+        );
+
+        const result = await manager.pull();
+
+        expect(result).toMatchObject({ status: "updated" });
+        expect(rebaseSpy).toHaveBeenCalledTimes(1);
+        expect(await repo.head()).toBe(
+            await repo.raw(["rev-parse", "origin/main"])
+        );
+    });
+
+    it("resolves refs/heads explicitly when a branch name is a 40-char hex commit ID", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        const remoteTip = await repo.head();
+        await repo.appendAndCommit("note.md", "ahead\n", "ahead commit");
+        const aheadOid = await repo.head();
+        await createRemoteCommit(repo, { "remote.md": "remote\n" });
+        await repo.raw(["checkout", "--quiet", "-b", aheadOid, remoteTip]);
+        await repo.raw(["branch", "--set-upstream-to=origin/main", aheadOid]);
+
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "disabled";
+        plugin.settings.mergeStrategy = "none";
+        const rebaseSpy = vi.spyOn(manager.git, "rebase");
+
+        const result = await manager.pull();
+
+        expect(result).toMatchObject({
+            status: "updated",
+            files: [{ path: "remote.md" }],
+        });
+        expect(rebaseSpy).toHaveBeenCalledTimes(1);
+        expect(await repo.raw(["rev-parse", `refs/heads/${aheadOid}`])).toBe(
+            await repo.raw(["rev-parse", "origin/main"])
+        );
+    });
+
+    it("aborts pull without rebasing if HEAD switches branches during fetch", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await repo.git.checkout(["--quiet", "-b", "feature"]);
+        await repo.appendAndCommit("feature.md", "feature\n", "feature commit");
+        await repo.git.checkout(["--quiet", "main"]);
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "disabled";
+        plugin.settings.mergeStrategy = "none";
+        const rebaseSpy = vi.spyOn(manager.git, "rebase");
+        const origFetch = manager.git.fetch.bind(manager.git);
+        vi.spyOn(manager.git, "fetch").mockImplementation(() =>
+            Object.assign(
+                origFetch().then(async (res) => {
+                    await repo.git.checkout(["--quiet", "feature"]);
+                    return res;
+                }),
+                manager.git
+            )
+        );
+
+        await expect(manager.pull()).rejects.toThrow(
+            "Branch changed while pulling. Please retry."
+        );
+        expect(rebaseSpy).not.toHaveBeenCalled();
+    });
+
+    it("aborts pull without rebasing if HEAD switches branches between branchInfo and fetch", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await repo.git.checkout(["--quiet", "-b", "feature"]);
+        await repo.appendAndCommit("feature.md", "feature\n", "feature commit");
+        await repo.git.checkout(["--quiet", "main"]);
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "disabled";
+        plugin.settings.mergeStrategy = "none";
+        const rebaseSpy = vi.spyOn(manager.git, "rebase");
+        const origBranchInfo = manager.branchInfo.bind(manager);
+        vi.spyOn(manager, "branchInfo").mockImplementation(async () => {
+            const info = await origBranchInfo();
+            await repo.git.checkout(["--quiet", "feature"]);
+            return info;
+        });
+
+        await expect(manager.pull()).rejects.toThrow(
+            "Branch changed while pulling. Please retry."
+        );
+        expect(rebaseSpy).not.toHaveBeenCalled();
+    });
+
+    it("does not fail with an invalid local ref when a branch shares its name with a tag", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await repo.raw(["tag", "main"]);
+        await repo.appendAndCommit("note.md", "ahead\n", "ahead commit");
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "enabled";
+        plugin.settings.mergeStrategy = "none";
+
+        await expect(manager.pull()).resolves.toEqual({
+            status: "skipped",
+            reason: "no-upstream",
+        });
+    });
+
+    it("does not abort pull when fetch imports a tag sharing the branch name", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await createRemoteCommit(repo, { "remote.md": "remote\n" });
+        const remoteWorktree = path.join(repo.dir, "remote-worktree");
+        await simpleGit(remoteWorktree).raw(["tag", "main"]);
+        await simpleGit(remoteWorktree).raw(["push", "origin", "tag", "main"]);
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "disabled";
+        plugin.settings.mergeStrategy = "none";
+
+        await expect(manager.pull()).resolves.toMatchObject({
+            status: "updated",
+            files: [{ path: "remote.md" }],
+        });
     });
 
     it("throws a shared conflict error without displaying it", async () => {
