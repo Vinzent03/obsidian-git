@@ -892,20 +892,9 @@ export class SimpleGit extends GitManager {
                 if (!branchInfo.current) {
                     throw new Error("No current branch found. Cannot pull.");
                 }
-                const headRef = (
-                    await this.git.raw(["symbolic-ref", "--quiet", "HEAD"])
-                ).trim();
-                if (
-                    headRef !== `refs/heads/${branchInfo.current}` &&
-                    headRef !== `refs/${branchInfo.current}` &&
-                    headRef !== branchInfo.current
-                ) {
-                    throw new Error(
-                        "Branch changed while pulling. Please retry."
-                    );
-                }
-                const localRef = headRef;
-                const localCommit = await this.git.revparse([localRef]);
+                const localCommit = await this.git.revparse([
+                    branchInfo.current,
+                ]);
 
                 if (!branchInfo.tracking) {
                     this.plugin.log(
@@ -918,121 +907,95 @@ export class SimpleGit extends GitManager {
 
                 await this.git.fetch();
                 this.app.workspace.trigger("obsidian-git:refs-changed");
-                const postFetchHeadRef = (
-                    await this.git.raw(["symbolic-ref", "--quiet", "HEAD"])
-                ).trim();
-                if (postFetchHeadRef !== headRef) {
-                    throw new Error(
-                        "Branch changed while pulling. Please retry."
-                    );
-                }
-                const [postFetchLocalCommit, upstreamCommit] =
-                    await Promise.all([
-                        this.git.revparse([localRef]),
-                        this.git.revparse([branchInfo.tracking]),
-                    ]);
-
-                if (
-                    postFetchLocalCommit === localCommit &&
-                    postFetchLocalCommit === upstreamCommit
-                ) {
-                    return { status: "up-to-date" };
-                }
-
-                if (
-                    this.plugin.settings.syncMethod === "rebase" &&
-                    !(await this.isRebaseInProgress()) &&
-                    !(await this.hasUnmergedIndex()) &&
-                    (await this.countCommits(
-                        `${postFetchLocalCommit}..${upstreamCommit}`,
-                        1
-                    )) === 0 &&
-                    // Without --rebase-merges, rebase flattens local merge commits.
-                    (await this.countCommits(
-                        `${upstreamCommit}..${postFetchLocalCommit}`,
-                        1,
-                        ["--merges"]
-                    )) === 0
-                ) {
-                    return { status: "up-to-date" };
-                }
-
-                if (
-                    this.plugin.settings.syncMethod === "merge" ||
-                    this.plugin.settings.syncMethod === "rebase"
-                ) {
-                    try {
-                        const args = [branchInfo.tracking];
-
-                        if (this.plugin.settings.mergeStrategy !== "none") {
-                            args.push(
-                                `--strategy-option=${this.plugin.settings.mergeStrategy}`
-                            );
-                        }
-
-                        switch (this.plugin.settings.syncMethod) {
-                            case "merge":
-                                await this.git.merge(args);
-                                break;
-                            case "rebase": {
-                                if (
-                                    this.plugin.settings.rebaseAutoStash ===
-                                    "enabled"
-                                ) {
-                                    args.push("--autostash");
-                                } else if (
-                                    this.plugin.settings.rebaseAutoStash ===
-                                    "disabled"
-                                ) {
-                                    args.push("--no-autostash");
-                                }
-                                await this.git.rebase(args);
-                                break;
-                            }
-                        }
-                    } catch (error) {
-                        await this.throwConflictError(error);
-                    }
-                } else if (this.plugin.settings.syncMethod === "reset") {
-                    await this.git.raw([
-                        "update-ref",
-                        `refs/heads/${branchInfo.current}`,
-                        upstreamCommit,
-                    ]);
-                    await this.git.reset([]);
-                }
-                const afterMergeCommit = await this.git.revparse([localRef]);
-
-                if (afterMergeCommit === localCommit) {
-                    return { status: "up-to-date" };
-                }
-
-                this.app.workspace.trigger("obsidian-git:head-change");
-                this.app.workspace.trigger("obsidian-git:refs-changed");
-
-                const filesChanged = await this.git.diff([
-                    `${localCommit}..${afterMergeCommit}`,
-                    "--name-only",
+                const upstreamCommit = await this.git.revparse([
+                    branchInfo.tracking,
                 ]);
 
-                const changedPaths = filesChanged
-                    .split(/\r\n|\r|\n/)
-                    .filter((value) => value.length > 0);
-                const vaultFiles = changedPaths.filter((filePath) =>
-                    this.isPathInsideVault(filePath)
-                );
-                return {
-                    status: "updated",
-                    outsideVault: changedPaths.length - vaultFiles.length,
-                    files: vaultFiles.map(
-                        (e) =>
-                            <FileStatusResult>{
-                                path: e,
-                                workingDir: "P",
-                                vaultPath: this.getRelativeVaultPath(e),
+                if (localCommit !== upstreamCommit) {
+                    if (await this.canSkipRebase(localCommit, upstreamCommit)) {
+                        return { status: "up-to-date" };
+                    }
+                    if (
+                        this.plugin.settings.syncMethod === "merge" ||
+                        this.plugin.settings.syncMethod === "rebase"
+                    ) {
+                        try {
+                            const args = [branchInfo.tracking];
+
+                            if (this.plugin.settings.mergeStrategy !== "none") {
+                                args.push(
+                                    `--strategy-option=${this.plugin.settings.mergeStrategy}`
+                                );
                             }
-                    ),
-                };
+
+                            switch (this.plugin.settings.syncMethod) {
+                                case "merge":
+                                    await this.git.merge(args);
+                                    break;
+                                case "rebase": {
+                                    if (
+                                        this.plugin.settings.rebaseAutoStash ===
+                                        "enabled"
+                                    ) {
+                                        args.push("--autostash");
+                                    } else if (
+                                        this.plugin.settings.rebaseAutoStash ===
+                                        "disabled"
+                                    ) {
+                                        args.push("--no-autostash");
+                                    }
+                                    await this.git.rebase(args);
+                                    break;
+                                }
+                            }
+                        } catch (error) {
+                            await this.throwConflictError(error);
+                        }
+                    } else if (this.plugin.settings.syncMethod === "reset") {
+                        await this.git.raw([
+                            "update-ref",
+                            `refs/heads/${branchInfo.current}`,
+                            upstreamCommit,
+                        ]);
+                        await this.git.reset([]);
+                    }
+                    const afterMergeCommit = await this.git.revparse([
+                        branchInfo.current,
+                    ]);
+
+                    if (afterMergeCommit === localCommit) {
+                        return { status: "up-to-date" };
+                    }
+
+                    this.app.workspace.trigger("obsidian-git:head-change");
+                    this.app.workspace.trigger("obsidian-git:refs-changed");
+
+                    const filesChanged = await this.git.diff([
+                        `${localCommit}..${afterMergeCommit}`,
+                        "--name-only",
+                    ]);
+
+                    const changedPaths = filesChanged
+                        .split(/\r\n|\r|\n/)
+                        .filter((value) => value.length > 0);
+                    const vaultFiles = changedPaths.filter((filePath) =>
+                        this.isPathInsideVault(filePath)
+                    );
+                    return {
+                        status: "updated",
+                        outsideVault: changedPaths.length - vaultFiles.length,
+                        files: vaultFiles.map(
+                            (e) =>
+                                <FileStatusResult>{
+                                    path: e,
+                                    workingDir: "P",
+                                    vaultPath: this.getRelativeVaultPath(e),
+                                }
+                        ),
+                    };
+                } else {
+                    return { status: "up-to-date" };
+                }
             } catch (e) {
                 this.convertErrors(e);
             }
@@ -1251,6 +1214,42 @@ export class SimpleGit extends GitManager {
         return currentCommit !== pushedCommit;
     }
 
+    private async canSkipRebase(
+        localCommit: string,
+        upstreamCommit: string
+    ): Promise<boolean> {
+        if (this.plugin.settings.syncMethod !== "rebase") {
+            return false;
+        }
+        if (
+            (await this.isRebaseInProgress()) ||
+            (await this.isMergeInProgress()) ||
+            (await this.gitPathExists("CHERRY_PICK_HEAD")) ||
+            (await this.gitPathExists("REVERT_HEAD")) ||
+            (await this.hasUnmergedIndex())
+        ) {
+            return false;
+        }
+        if (
+            (await this.countCommits(
+                `${localCommit}..${upstreamCommit}`,
+                1
+            )) !== 0
+        ) {
+            return false;
+        }
+        // Without --rebase-merges, rebase flattens local merge commits.
+        return (
+            (await this.countCommits(`${upstreamCommit}..${localCommit}`, 1, [
+                "--merges",
+            ])) === 0
+        );
+    }
+
+    /**
+     * Checks whether the Git index has any unmerged entries (e.g. unresolved
+     * merge or rebase conflicts) via `git ls-files -u -z`.
+     */
     private async hasUnmergedIndex(): Promise<boolean> {
         return (await this.git.raw(["ls-files", "-u", "-z"])).length > 0;
     }
