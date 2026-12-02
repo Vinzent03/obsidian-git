@@ -497,10 +497,10 @@ describe("IsomorphicGit.getUnpushedCommits", () => {
     it("returns 0 without comparing trees when the branch matches its upstream", async () => {
         const repo = withCleanup(await createRepoWithOrigin());
         const { manager } = createIsomorphicGitManager(repo.repoPath);
-        const getFileChangesCount = vi.spyOn(manager, "getFileChangesCount");
+        const walkDifference = vi.spyOn(manager, "walkDifference");
 
         expect(await manager.getUnpushedCommits()).toBe(0);
-        expect(getFileChangesCount).not.toHaveBeenCalled();
+        expect(walkDifference).not.toHaveBeenCalled();
 
         await repo.appendAndCommit("note.md", "local\n", "local commit");
         expect(await manager.getUnpushedCommits()).toBe(1);

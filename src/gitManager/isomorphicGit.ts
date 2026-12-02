@@ -770,10 +770,6 @@ export class IsomorphicGit extends GitManager {
 
         const localCommit = await this.resolveRef(currentBranch);
         const upstreamCommit = await this.resolveRef(trackingBranch);
-        // Common after a push or pull; spares the walk over both trees.
-        if (localCommit === upstreamCommit) {
-            return 0;
-        }
 
         const changedFilesCount = await this.getFileChangesCount(
             localCommit,
@@ -1193,6 +1189,10 @@ export class IsomorphicGit extends GitManager {
         commitHash2: string,
         cache?: object
     ): Promise<WalkDifference[]> {
+        // Common after a push or pull; spares the walk over both trees.
+        if (commitHash1 === commitHash2) {
+            return [];
+        }
         return this.walkDifference({
             cache: cache,
             walkers: [
