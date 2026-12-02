@@ -892,10 +892,6 @@ export class SimpleGit extends GitManager {
                 if (!branchInfo.current) {
                     throw new Error("No current branch found. Cannot pull.");
                 }
-                const localCommit = await this.git.revparse([
-                    branchInfo.current,
-                ]);
-
                 if (!branchInfo.tracking) {
                     this.plugin.log(
                         this.plugin.settings.updateSubmodules
@@ -909,6 +905,9 @@ export class SimpleGit extends GitManager {
                 this.app.workspace.trigger("obsidian-git:refs-changed");
                 const upstreamCommit = await this.git.revparse([
                     branchInfo.tracking,
+                ]);
+                const localCommit = await this.git.revparse([
+                    branchInfo.current,
                 ]);
 
                 if (localCommit !== upstreamCommit) {

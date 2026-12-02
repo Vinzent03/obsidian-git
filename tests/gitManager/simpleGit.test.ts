@@ -1,3 +1,4 @@
+import { execFileSync } from "child_process";
 import {
     existsSync,
     mkdirSync,
@@ -796,6 +797,41 @@ describe("SimpleGit.pull", () => {
         expect(plugin.app.workspace.trigger).not.toHaveBeenCalledWith(
             "obsidian-git:head-change"
         );
+    });
+
+    it("rebases when the same branch loses the upstream commit before integration", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        await repo.git.checkoutLocalBranch("replacement");
+        await repo.writeAndCommit(
+            "local.md",
+            "replacement\n",
+            "replacement local commit"
+        );
+        await repo.git.checkout("main");
+        await repo.writeAndCommit("remote.md", "remote\n", "upstream commit");
+        await repo.git.push(["--quiet"]);
+        await repo.writeAndCommit("local.md", "old\n", "old local commit");
+        plugin.settings.syncMethod = "rebase";
+        plugin.settings.rebaseAutoStash = "enabled";
+        plugin.settings.mergeStrategy = "none";
+
+        // Move the same branch right after fetch, before pull decides whether
+        // it needs to integrate the upstream commit.
+        plugin.app.workspace.trigger.mockImplementationOnce((event) => {
+            expect(event).toBe("obsidian-git:refs-changed");
+            execFileSync("git", ["reset", "--hard", "replacement"], {
+                cwd: repo.repoPath,
+            });
+        });
+
+        await expect(manager.pull()).resolves.toMatchObject({
+            status: "updated",
+            files: [{ path: "remote.md" }],
+        });
+        expect(await repo.show("HEAD:remote.md")).toBe("remote");
+        expect(await repo.show("HEAD:local.md")).toBe("replacement");
     });
 
     it("pushes ahead-only commits in commitAndSync without calling git rebase", async () => {
