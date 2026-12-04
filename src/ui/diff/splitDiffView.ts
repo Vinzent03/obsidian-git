@@ -6,7 +6,13 @@ import type ObsidianGit from "src/main";
 import type { DiffViewState } from "src/types";
 
 import { history, indentWithTab, standardKeymap } from "@codemirror/commands";
-import { getChunks, MergeView } from "@codemirror/merge";
+import {
+    Change,
+    diff,
+    type DiffConfig,
+    getChunks,
+    MergeView,
+} from "@codemirror/merge";
 import { highlightSelectionMatches, search } from "@codemirror/search";
 import { EditorState, Transaction } from "@codemirror/state";
 import {
@@ -29,6 +35,11 @@ const readOnlyEditorTheme = EditorView.theme({
 });
 
 const READ_ONLY_DIFF_TIMEOUT_FACTOR = 10;
+const SPLIT_DIFF_SCAN_LIMIT = 500;
+// @codemirror/merge skips exact Myers diffing once a range exceeds
+// (scanLimit >> 1) * 16 characters and falls back to crudeMatch, whose
+// substring search can freeze on repetitive single-line files.
+const SPLIT_DIFF_SINGLE_LINE_MAX_CHARS = (SPLIT_DIFF_SCAN_LIMIT >> 1) * 16;
 
 export function getSplitDiffTimeout(
     configuredTimeout: number,
@@ -39,6 +50,119 @@ export function getSplitDiffTimeout(
             ? configuredTimeout
             : DEFAULT_SETTINGS.diffTimeout;
     return editable ? timeout : timeout * READ_ONLY_DIFF_TIMEOUT_FACTOR;
+}
+
+function isHighSurrogate(code: number): boolean {
+    return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+    return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function commonPrefixLength(a: string, b: string): number {
+    const limit = Math.min(a.length, b.length);
+    let i = 0;
+    while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) {
+        i++;
+    }
+    if (
+        i > 0 &&
+        i < a.length &&
+        i < b.length &&
+        isHighSurrogate(a.charCodeAt(i - 1)) &&
+        (isLowSurrogate(a.charCodeAt(i)) || isLowSurrogate(b.charCodeAt(i)))
+    ) {
+        i--;
+    }
+    return i;
+}
+
+function commonSuffixLength(a: string, b: string, minIndex: number): number {
+    const maxSuffix = Math.min(a.length, b.length) - minIndex;
+    let i = 0;
+    while (
+        i < maxSuffix &&
+        a.charCodeAt(a.length - 1 - i) === b.charCodeAt(b.length - 1 - i)
+    ) {
+        i++;
+    }
+    if (i > 0) {
+        const posA = a.length - i;
+        const posB = b.length - i;
+        if (
+            (posA > minIndex &&
+                posA < a.length &&
+                isHighSurrogate(a.charCodeAt(posA - 1)) &&
+                isLowSurrogate(a.charCodeAt(posA))) ||
+            (posB > minIndex &&
+                posB < b.length &&
+                isHighSurrogate(b.charCodeAt(posB - 1)) &&
+                isLowSurrogate(b.charCodeAt(posB)))
+        ) {
+            i--;
+        }
+    }
+    return i;
+}
+
+function hasInternalNewline(text: string, from: number, to: number): boolean {
+    if (to - from <= 1) return false;
+    const index = text.indexOf("\n", from);
+    return index !== -1 && index < to - 1;
+}
+
+/**
+ * Computes character changes for split diff while short-circuiting oversized
+ * single-line spans that would otherwise trigger quadratic fallback matching.
+ */
+export function computeSplitDiff(
+    a: string,
+    b: string,
+    baseConfig: Omit<DiffConfig, "override">
+): readonly Change[] {
+    if (a === b) return [];
+
+    const prefix = commonPrefixLength(a, b);
+    const suffix = commonSuffixLength(a, b, prefix);
+    const fromA = prefix;
+    const toA = a.length - suffix;
+    const fromB = prefix;
+    const toB = b.length - suffix;
+    const lenA = toA - fromA;
+    const lenB = toB - fromB;
+
+    if (lenA === 0 && lenB === 0) return [];
+    if (lenA === 0 || lenB === 0) {
+        return [new Change(fromA, toA, fromB, toB)];
+    }
+
+    if (
+        Math.max(lenA, lenB) > SPLIT_DIFF_SINGLE_LINE_MAX_CHARS &&
+        !hasInternalNewline(a, fromA, toA) &&
+        !hasInternalNewline(b, fromB, toB)
+    ) {
+        return [new Change(fromA, toA, fromB, toB)];
+    }
+
+    return diff(a, b, baseConfig);
+}
+
+/**
+ * Builds the `DiffConfig` passed to `@codemirror/merge`'s `MergeView`.
+ */
+export function getSplitDiffConfig(
+    configuredTimeout: number,
+    editable: boolean
+): DiffConfig {
+    const baseConfig: Omit<DiffConfig, "override"> = {
+        scanLimit: SPLIT_DIFF_SCAN_LIMIT,
+        timeout: getSplitDiffTimeout(configuredTimeout, editable),
+    };
+    return {
+        ...baseConfig,
+        override: (a, b) => computeSplitDiff(a, b, baseConfig),
+    };
 }
 
 // This class is not extending `FileView', because it needs a `TFile`, which is not possible for dot files like `.gitignore`, which this editor should support as well.`
@@ -548,12 +672,10 @@ export default class SplitDiffView extends ItemView {
                         ? () => this.renderButtons(container)
                         : undefined,
                     revertControls: showButtons ? "a-to-b" : undefined,
-                    diffConfig: {
-                        timeout: getSplitDiffTimeout(
-                            this.plugin.settings.diffTimeout,
-                            this.bIsEditable
-                        ),
-                    },
+                    diffConfig: getSplitDiffConfig(
+                        this.plugin.settings.diffTimeout,
+                        this.bIsEditable
+                    ),
                     parent: container,
                 });
             } finally {

@@ -1,6 +1,8 @@
 import { mkdirSync } from "fs";
 import path from "path";
-import { describe, expect, it, vi } from "vitest";
+import type { Chunk, DirectMergeConfig } from "@codemirror/merge";
+import { Text } from "@codemirror/state";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import SplitDiffView, { getSplitDiffTimeout } from "src/ui/diff/splitDiffView";
 import type { DiffViewState } from "src/types";
@@ -10,6 +12,42 @@ import {
     createRepoWithOrigin,
 } from "../../helpers/gitRepo";
 import { createSimpleGitTestContext } from "../../helpers/simpleGit";
+
+const { capturedMergeConfigs } = vi.hoisted(() => ({
+    capturedMergeConfigs: [] as DirectMergeConfig[],
+}));
+
+vi.mock("@codemirror/merge", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@codemirror/merge")>();
+
+    class MockMergeView {
+        chunks: readonly Chunk[];
+
+        constructor(config: DirectMergeConfig) {
+            capturedMergeConfigs.push(config);
+            const aText =
+                typeof config.a.doc === "string"
+                    ? config.a.doc
+                    : (config.a.doc?.toString() ?? "");
+            const bText =
+                typeof config.b.doc === "string"
+                    ? config.b.doc
+                    : (config.b.doc?.toString() ?? "");
+            this.chunks = actual.Chunk.build(
+                Text.of(aText.split("\n")),
+                Text.of(bText.split("\n")),
+                config.diffConfig
+            );
+        }
+
+        destroy(): void {}
+    }
+
+    return {
+        ...actual,
+        MergeView: MockMergeView,
+    };
+});
 
 describe("getSplitDiffTimeout", () => {
     it("uses ten times the configured timeout for read-only diffs", () => {
@@ -206,5 +244,206 @@ describe("SplitDiffView", () => {
         expect(view.refreshing).toBe(false);
         await view.updateRefEditors();
         expect(gitShow).toHaveBeenCalledTimes(3);
+    });
+});
+
+function makeSingleLineJsonFixture(marker: string, repeats: number): string {
+    return JSON.stringify({
+        data: (marker + "x".repeat(512)).repeat(repeats),
+    });
+}
+
+function createMergeTestView(args: {
+    aText: string;
+    bText: string;
+    bRef?: string;
+    diffTimeout?: number;
+}) {
+    const view = Object.create(SplitDiffView.prototype) as SplitDiffView;
+    const container = {
+        empty: vi.fn(),
+        addClasses: vi.fn(),
+    };
+    const show = vi.fn().mockImplementation((ref: string) => {
+        if (ref === args.bRef) return Promise.resolve(args.bText);
+        return Promise.resolve(args.aText);
+    });
+    Object.assign(view, {
+        refreshing: false,
+        state: {
+            aRef: "HEAD",
+            aFile: "model-catalog-cache.json",
+            bFile: "model-catalog-cache.json",
+            bRef: args.bRef,
+        },
+        containerEl: { children: [undefined, container] },
+        contentEl: { addClass: vi.fn() },
+        plugin: {
+            settings: { diffTimeout: args.diffTimeout ?? 50 },
+            fileSystem: {
+                exists: vi.fn().mockResolvedValue(true),
+                read: vi.fn().mockResolvedValue(args.bText),
+            },
+            gitManager: {
+                getRelativeVaultPath: (filePath: string) => filePath,
+                show,
+            },
+        },
+    });
+    return view;
+}
+
+describe("SplitDiffView.createMergeView single-line diff guard", () => {
+    beforeEach(() => {
+        capturedMergeConfigs.length = 0;
+    });
+
+    it("does not freeze on the 61,571-byte single-line JSON fixture (#1245)", async () => {
+        const aText = makeSingleLineJsonFixture("a", 120);
+        const bText = makeSingleLineJsonFixture("b", 120);
+        expect(Buffer.byteLength(aText, "utf8")).toBe(61571);
+        expect(Buffer.byteLength(bText, "utf8")).toBe(61571);
+
+        const view = createMergeTestView({ aText, bText });
+        const start = performance.now();
+        await view.createMergeView();
+        const elapsedMs = performance.now() - start;
+
+        expect(elapsedMs).toBeLessThan(200);
+        expect(capturedMergeConfigs).toHaveLength(1);
+        expect(capturedMergeConfigs[0]?.diffConfig?.scanLimit).toBe(500);
+        expect(view.mergeView?.chunks).toHaveLength(1);
+        expect(view.mergeView?.chunks[0]).toMatchObject({
+            fromA: 0,
+            endA: aText.length,
+            fromB: 0,
+            endB: bText.length,
+        });
+    }, 20000);
+
+    it("stays fast on the 20,531-byte small-control single-line JSON fixture", async () => {
+        const aText = makeSingleLineJsonFixture("a", 40);
+        const bText = makeSingleLineJsonFixture("b", 40);
+        expect(Buffer.byteLength(aText, "utf8")).toBe(20531);
+
+        const view = createMergeTestView({ aText, bText });
+        const start = performance.now();
+        await view.createMergeView();
+        const elapsedMs = performance.now() - start;
+
+        expect(elapsedMs).toBeLessThan(200);
+        expect(view.mergeView?.chunks).toHaveLength(1);
+    });
+
+    it("avoids the crudeMatch slowdown on 15,914-byte and asymmetric single-line JSON", async () => {
+        const view15k = createMergeTestView({
+            aText: makeSingleLineJsonFixture("a", 31),
+            bText: makeSingleLineJsonFixture("b", 31),
+        });
+        const start15k = performance.now();
+        await view15k.createMergeView();
+        expect(performance.now() - start15k).toBeLessThan(200);
+
+        const viewAsym = createMergeTestView({
+            aText: makeSingleLineJsonFixture("a", 6),
+            bText: makeSingleLineJsonFixture("b", 120),
+        });
+        const startAsym = performance.now();
+        await viewAsym.createMergeView();
+        expect(performance.now() - startAsym).toBeLessThan(200);
+    });
+
+    it("stays fast in read-only mode (10x timeout) on the 61,571-byte single-line JSON", async () => {
+        const view = createMergeTestView({
+            aText: makeSingleLineJsonFixture("a", 120),
+            bText: makeSingleLineJsonFixture("b", 120),
+            bRef: "",
+        });
+
+        const start = performance.now();
+        await view.createMergeView();
+        const elapsedMs = performance.now() - start;
+
+        expect(elapsedMs).toBeLessThan(200);
+        expect(capturedMergeConfigs[0]?.diffConfig?.timeout).toBe(500);
+    }, 20000);
+
+    it("keeps precise inline diffing for localized edits inside large single-line JSON", async () => {
+        const prefix = JSON.stringify({
+            data: ("a" + "x".repeat(512)).repeat(60),
+        }).slice(0, -1);
+        const aText = `${prefix},"version":1}`;
+        const bText = `${prefix},"version":2}`;
+
+        const view = createMergeTestView({ aText, bText });
+        await view.createMergeView();
+
+        const chunk = view.mergeView?.chunks[0];
+        expect(chunk?.changes).toHaveLength(1);
+        const change = chunk!.changes[0]!;
+        expect(aText.slice(change.fromA, change.toA)).toBe("1");
+        expect(bText.slice(change.fromB, change.toB)).toBe("2");
+    });
+
+    it("keeps precise inline diffing for small single-line files", async () => {
+        const aText = '{"name":"alpha","count":1}';
+        const bText = '{"name":"alpha","count":2}';
+
+        const view = createMergeTestView({ aText, bText });
+        await view.createMergeView();
+
+        const chunk = view.mergeView?.chunks[0];
+        expect(chunk?.changes).toHaveLength(1);
+        const change = chunk!.changes[0]!;
+        expect(aText.slice(change.fromA, change.toA)).toBe("1");
+        expect(bText.slice(change.fromB, change.toB)).toBe("2");
+    });
+
+    it("preserves separate chunks for multi-line files", async () => {
+        const unchanged = Array.from(
+            { length: 12 },
+            (_, i) => `unchanged line ${i}`
+        ).join("\n");
+        const aText = `first old\n${unchanged}\nlast old\n`;
+        const bText = `first new\n${unchanged}\nlast new\n`;
+
+        const view = createMergeTestView({ aText, bText });
+        await view.createMergeView();
+
+        expect(view.mergeView?.chunks).toHaveLength(2);
+    });
+
+    it("does not split UTF-16 surrogate pairs at prefix/suffix boundaries", async () => {
+        const filler = "x".repeat(5000);
+        const aText = `😀${filler}`;
+        const bText = `😁${filler}`;
+
+        const view = createMergeTestView({ aText, bText });
+        await view.createMergeView();
+
+        expect(view.mergeView?.chunks[0]?.changes[0]).toMatchObject({
+            fromA: 0,
+            toA: 2,
+            fromB: 0,
+            toB: 2,
+        });
+
+        const largeFiller = `${"x".repeat(2500)}a${"x".repeat(2500)}`;
+        const largeOtherFiller = `${"x".repeat(2500)}b${"x".repeat(2500)}`;
+        const largeAText = `😀${largeFiller}😀`;
+        const largeBText = `😁${largeOtherFiller}😁`;
+        const largeView = createMergeTestView({
+            aText: largeAText,
+            bText: largeBText,
+        });
+        await largeView.createMergeView();
+
+        expect(largeView.mergeView?.chunks[0]?.changes).toHaveLength(1);
+        expect(largeView.mergeView?.chunks[0]?.changes[0]).toMatchObject({
+            fromA: 0,
+            toA: largeAText.length,
+            fromB: 0,
+            toB: largeBText.length,
+        });
     });
 });
