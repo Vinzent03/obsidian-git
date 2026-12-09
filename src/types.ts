@@ -549,6 +549,15 @@ export class GitConflictError extends Error {
     }
 }
 
+export class GitUnrelatedHistoriesError extends Error {
+    constructor(public readonly cause: unknown) {
+        super(
+            "Cannot pull because local and remote histories are unrelated. The remote may have been force-pushed after rewriting its history. Back up your local changes, then clone the remote repository into a new vault."
+        );
+        this.name = "GitUnrelatedHistoriesError";
+    }
+}
+
 export type ElectronWindow = Window & {
     electron: {
         shell: {

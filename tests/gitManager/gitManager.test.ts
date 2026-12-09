@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitActions } from "../../src/gitActions";
 import { IsomorphicGit } from "../../src/gitManager/isomorphicGit";
-import { GitConflictError, type FileStatusResult } from "../../src/types";
+import {
+    GitConflictError,
+    GitOperation,
+    GitUnrelatedHistoriesError,
+    type FileStatusResult,
+} from "../../src/types";
 import { CustomMessageModal } from "../../src/ui/modals/customMessageModal";
 import {
     gitManagerBackends,
@@ -562,6 +567,36 @@ describe.each(gitManagerBackends)("$name GitManager contract", (backend) => {
         expect(plugin.log).toHaveBeenCalledWith(
             "No tracking branch found. Ignoring pull."
         );
+    });
+
+    it("reports unrelated histories with a shared error and preserves the original cause", async () => {
+        context = await backend.create();
+        const { manager, plugin, repo } = context;
+        plugin.settings.syncMethod = "merge";
+        await repo.raw(["checkout", "--orphan", "rewritten"]);
+        await repo.git.commit("rewritten root");
+        await repo.git.push(["--force", "origin", "rewritten:main"]);
+        await repo.raw(["checkout", "main"]);
+        await repo.appendAndCommit("note.md", "local\n", "local commit");
+        const localHead = await repo.head();
+        // Use the local transport for fetching; the merge runs in each backend.
+        if (manager instanceof IsomorphicGit) {
+            vi.spyOn(manager, "fetch").mockImplementation(async () => {
+                await repo.git.fetch();
+            });
+        }
+
+        const pull = manager.pull();
+        await expect(pull).rejects.toBeInstanceOf(GitUnrelatedHistoriesError);
+        await expect(pull).rejects.toMatchObject({
+            message: new GitUnrelatedHistoriesError(undefined).message,
+        });
+        await expect(pull).rejects.toHaveProperty("cause", expect.any(Error));
+        expect(await repo.head()).toBe(localHead);
+        expect(await manager.isMergeInProgress()).toBe(false);
+        expect(plugin.setPluginState).toHaveBeenLastCalledWith({
+            operation: GitOperation.idle,
+        });
     });
 
     it("returns an explicit result when a pull is up to date", async () => {

@@ -30,7 +30,12 @@ import type {
     PushResult,
     Status,
 } from "../types";
-import { GitConflictError, GitOperation, NoNetworkError } from "../types";
+import {
+    GitConflictError,
+    GitOperation,
+    GitUnrelatedHistoriesError,
+    NoNetworkError,
+} from "../types";
 import { impossibleBranch, spawnAsync, splitRemoteBranch } from "../utils";
 import { AskpassServer } from "./askpassServer";
 import { GitManager } from "./gitManager";
@@ -948,6 +953,14 @@ export class SimpleGit extends GitManager {
                                 }
                             }
                         } catch (error) {
+                            if (
+                                error instanceof GitError &&
+                                error.message.includes(
+                                    "refusing to merge unrelated histories"
+                                )
+                            ) {
+                                throw new GitUnrelatedHistoriesError(error);
+                            }
                             await this.throwConflictError(error);
                         }
                     } else if (this.plugin.settings.syncMethod === "reset") {

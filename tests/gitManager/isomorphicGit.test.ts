@@ -84,6 +84,26 @@ describe("IsomorphicGit ref notifications", () => {
 });
 
 describe("IsomorphicGit merge state", () => {
+    it("preserves unsupported merge errors when histories share an ancestor", async () => {
+        const repo = withCleanup(await createRepoWithOrigin());
+        const base = await repo.head();
+        await repo.writeAndCommit("added.md", "remote\n", "remote addition");
+        await repo.raw([
+            "update-ref",
+            "refs/remotes/origin/main",
+            await repo.head(),
+        ]);
+        await repo.raw(["reset", "--hard", base]);
+        await repo.writeAndCommit("added.md", "local\n", "local addition");
+
+        const { manager } = createIsomorphicGitManager(repo.repoPath);
+        vi.spyOn(manager, "fetch").mockResolvedValue();
+        const error = new git.Errors.MergeNotSupportedError();
+        vi.spyOn(git, "merge").mockRejectedValue(error);
+
+        await expect(manager.pull()).rejects.toBe(error);
+    });
+
     it("leaves HEAD and the worktree alone when a fast-forward overlaps a local edit", async () => {
         const repo = withCleanup(await createRepoWithOrigin());
         const settingsFile = ".obsidian/plugins/obsidian-git/data.json";

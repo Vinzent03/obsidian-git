@@ -26,7 +26,12 @@ import type {
     UnstagedFile,
     WalkDifference,
 } from "../types";
-import { GitConflictError, GitOperation, type DiffFile } from "../types";
+import {
+    GitConflictError,
+    GitOperation,
+    GitUnrelatedHistoriesError,
+    type DiffFile,
+} from "../types";
 import { GeneralModal } from "../ui/modals/generalModal";
 import {
     createAutoCommitPathSelector,
@@ -562,6 +567,20 @@ export class IsomorphicGit extends GitManager {
                         git.merge({ ...mergeOptions, abortOnConflict: true })
                     );
                 } catch (error) {
+                    // This error also covers unsupported conflict types and
+                    // multiple merge bases. Only diagnose unrelated histories
+                    // when there is no common ancestor.
+                    if (error instanceof Errors.MergeNotSupportedError) {
+                        const bases = await this.wrapFS(
+                            git.findMergeBase({
+                                ...this.getRepo(),
+                                oids: [localCommit, theirs],
+                            })
+                        );
+                        if (bases.length === 0) {
+                            throw new GitUnrelatedHistoriesError(error);
+                        }
+                    }
                     if (!(error instanceof Errors.MergeConflictError)) {
                         throw error;
                     }
