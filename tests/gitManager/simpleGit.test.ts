@@ -1,5 +1,6 @@
 import { execFileSync } from "child_process";
 import {
+    chmodSync,
     existsSync,
     mkdirSync,
     mkdtempSync,
@@ -15,7 +16,7 @@ import {
     type SimpleGit as SimpleGitClient,
     type SimpleGitProgressEvent,
 } from "simple-git";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { GitActions } from "../../src/gitActions";
 import { GitOperation, type GitProgress } from "../../src/types";
 import { SimpleGit } from "../../src/gitManager/simpleGit";
@@ -140,6 +141,96 @@ async function createPullConflict(repo: {
 }
 
 describe("SimpleGit.setGitInstance", () => {
+    it.skipIf(process.platform === "win32").each(["paths", "variables"])(
+        "uses configured %s for discovery, execution, requirement checks, and reload",
+        async (source) => {
+            const { manager, repo, plugin } = withCleanup(
+                await createSimpleGitTestContext()
+            );
+            const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], {
+                encoding: "utf8",
+            }).trim();
+            const binPath = path.join(repo.dir, "custom bin");
+            const emptyPath = path.join(repo.dir, "empty bin");
+            const logPath = path.join(repo.dir, "git-environment.jsonl");
+            mkdirSync(binPath);
+            mkdirSync(emptyPath);
+            const gitPath = path.join(binPath, "git");
+            writeFileSync(
+                gitPath,
+                [
+                    `#!${process.execPath}`,
+                    'const { appendFileSync } = require("node:fs");',
+                    'const { spawnSync } = require("node:child_process");',
+                    `appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({`,
+                    "    args: process.argv.slice(2),",
+                    "    path: process.env.PATH,",
+                    "    socket: process.env.SSH_AUTH_SOCK,",
+                    "    bus: process.env.DBUS_SESSION_BUS_ADDRESS,",
+                    '}) + "\\n");',
+                    `const result = spawnSync(${JSON.stringify(realGit)}, process.argv.slice(2), { stdio: "inherit" });`,
+                    "process.exit(result.status ?? 1);",
+                ].join("\n")
+            );
+            chmodSync(gitPath, 0o755);
+            vi.stubEnv("PATH", emptyPath);
+            vi.stubEnv("SSH_AUTH_SOCK", "inherited.sock");
+            onTestFinished(() => {
+                vi.unstubAllEnvs();
+            });
+
+            plugin.localStorage.getPATHPaths = () =>
+                source === "paths" ? [binPath] : [];
+            const variables = [
+                "SSH_ASKPASS=obsidian-git-test-askpass",
+                "SSH_AUTH_SOCK=configured socket.sock",
+                "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
+            ];
+            plugin.localStorage.getEnvVars = () => [
+                ...variables,
+                ...(source === "variables" ? [`PATH=${binPath}`] : []),
+            ];
+            const readCalls = () =>
+                readFileSync(logPath, "utf8")
+                    .trim()
+                    .split("\n")
+                    .map(
+                        (line) =>
+                            JSON.parse(line) as {
+                                args: string[];
+                                path: string;
+                                socket: string;
+                                bus: string;
+                            }
+                    );
+
+            await manager.setGitInstance();
+            expect(await manager.status()).toBeDefined();
+            expect(await manager.checkRequirements()).toBe("valid");
+            const calls = readCalls();
+            expect(
+                calls.filter((call) => call.args[0] === "--version")
+            ).toHaveLength(2);
+            expect(calls.some((call) => call.args.includes("status"))).toBe(
+                true
+            );
+            for (const call of calls) {
+                expect(call.path.split(path.delimiter)[0]).toBe(binPath);
+                expect(call.socket).toBe("configured socket.sock");
+                expect(call.bus).toBe("unix:path=/run/user/1000/bus");
+            }
+            expect(process.env.PATH).toBe(emptyPath);
+            expect(process.env.SSH_AUTH_SOCK).toBe("inherited.sock");
+
+            variables.splice(1, 2);
+            await manager.setGitInstance();
+            expect(await manager.checkRequirements()).toBe("valid");
+            for (const call of readCalls().slice(calls.length)) {
+                expect(call.socket).toBe("inherited.sock");
+            }
+        }
+    );
+
     it("accepts a custom base path above the vault (#1241)", async () => {
         const { manager, repo } = withCleanup(
             await createSimpleGitTestContext({

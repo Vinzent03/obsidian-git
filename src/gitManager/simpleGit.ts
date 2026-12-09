@@ -39,12 +39,14 @@ import {
 import { impossibleBranch, spawnAsync, splitRemoteBranch } from "../utils";
 import { AskpassServer } from "./askpassServer";
 import { GitManager } from "./gitManager";
+import { buildGitEnvironment } from "./gitEnvironment";
 
 export class SimpleGit extends GitManager {
     git!: simple.SimpleGit;
     absoluteRepoPath!: string;
     private askpassServer: AskpassServer | undefined;
     private unloaded = false;
+    private gitEnvironment: NodeJS.ProcessEnv = { ...process.env };
     useDefaultWindowsGitPath: boolean = false;
     constructor(plugin: ObsidianGit) {
         super(plugin);
@@ -54,52 +56,37 @@ export class SimpleGit extends GitManager {
         if (this.unloaded) return;
         this.askpassServer?.stop();
         this.askpassServer = undefined;
+        const adapter = this.app.vault.adapter as FileSystemAdapter;
+        const vaultBasePath = adapter.getBasePath();
+        let basePath = vaultBasePath;
+        if (this.plugin.settings.basePath) {
+            const customBasePath = path.join(
+                vaultBasePath,
+                this.plugin.settings.basePath
+            );
+            if (
+                await this.plugin.fileSystem.exists(
+                    this.plugin.settings.basePath
+                )
+            ) {
+                basePath = customBasePath;
+            } else if (!ignoreError) {
+                new Notice("ObsidianGit: Base path does not exist");
+            }
+        }
+        if (this.unloaded) return;
+        const envs = buildGitEnvironment({
+            inherited: process.env,
+            additionalPaths: this.plugin.localStorage.getPATHPaths(),
+            variables: this.plugin.localStorage.getEnvVars(),
+            gitDir: this.plugin.settings.gitDir,
+            workTree: basePath,
+        });
+        this.gitEnvironment = envs;
         const gitInstalled = await this.isGitInstalled();
         if (this.unloaded) return;
         if (gitInstalled) {
-            const adapter = this.app.vault.adapter as FileSystemAdapter;
-            const vaultBasePath = adapter.getBasePath();
-            let basePath = vaultBasePath;
-            if (this.plugin.settings.basePath) {
-                const customBasePath = path.join(
-                    vaultBasePath,
-                    this.plugin.settings.basePath
-                );
-                if (
-                    await this.plugin.fileSystem.exists(
-                        this.plugin.settings.basePath
-                    )
-                ) {
-                    basePath = customBasePath;
-                } else if (!ignoreError) {
-                    new Notice("ObsidianGit: Base path does not exist");
-                }
-            }
             this.absoluteRepoPath = basePath;
-
-            const pathPaths = this.plugin.localStorage.getPATHPaths();
-            const envVars = this.plugin.localStorage.getEnvVars();
-            const gitDir = this.plugin.settings.gitDir;
-            const envs = { ...process.env };
-            if (pathPaths.length > 0) {
-                const joinedPath =
-                    pathPaths.join(path.delimiter) +
-                    path.delimiter +
-                    envs["PATH"];
-                envs["PATH"] = joinedPath;
-            }
-            if (gitDir) {
-                envs["GIT_DIR"] = gitDir;
-                envs["GIT_WORK_TREE"] = basePath;
-            }
-            for (const envVar of envVars) {
-                const separator = envVar.indexOf("=");
-                if (separator <= 0) continue;
-
-                const key = envVar.slice(0, separator);
-                const value = envVar.slice(separator + 1);
-                envs[key] = value;
-            }
 
             const timeoutSeconds = this.plugin.settings.gitTimeout;
             this.git = simpleGit({
@@ -1756,16 +1743,20 @@ export class SimpleGit extends GitManager {
     private async isGitInstalled(): Promise<boolean> {
         // https://github.com/steveukx/git-js/issues/402
         const gitPath = this.plugin.localStorage.getGitPath();
-        const command = await spawnAsync(gitPath || "git", ["--version"], {});
+        const command = await spawnAsync(gitPath || "git", ["--version"], {
+            env: this.gitEnvironment,
+        });
 
         if (command.error) {
             if (Platform.isWin && !gitPath) {
                 this.plugin.log(
                     `Git not found in PATH. Checking standard installation path(${DEFAULT_WIN_GIT_PATH}) of Git for Windows.`
                 );
-                const command = await spawnAsync(DEFAULT_WIN_GIT_PATH, [
-                    "--version",
-                ]);
+                const command = await spawnAsync(
+                    DEFAULT_WIN_GIT_PATH,
+                    ["--version"],
+                    { env: this.gitEnvironment }
+                );
                 if (command.error) {
                     console.error(command.error);
                     return false;
