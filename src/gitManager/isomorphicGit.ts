@@ -1202,6 +1202,10 @@ export class IsomorphicGit extends GitManager {
         commitHash2: string,
         cache?: object
     ): Promise<WalkDifference[]> {
+        // Common after a push or pull; spares the walk over both trees.
+        if (commitHash1 === commitHash2) {
+            return [];
+        }
         return this.walkDifference({
             cache: cache,
             walkers: [
