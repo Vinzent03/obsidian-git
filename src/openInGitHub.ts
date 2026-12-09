@@ -52,6 +52,25 @@ export async function openHistoryInGitHub(file: TFile, manager: GitManager) {
     }
 }
 
+/**
+ * Parses the https, scp-like (`git@github.com:user/repo`) and `ssh://` forms
+ * of a GitHub remote url. Credentials in the url, a port and a trailing slash
+ * are accepted.
+ */
+export function parseGitHubRemote(
+    remoteUrl: string
+): { user: string; repo: string } | undefined {
+    const match = remoteUrl
+        .trim()
+        .match(
+            /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/(?:[^@/]+@)?github\.com(?::\d+)?\/|(?:[^@/:]+@)?github\.com:)([^/]+)\/([^/]+?)(?:\.git)?\/?$/
+        );
+    const user = match?.[1];
+    const repo = match?.[2];
+    if (user == null || repo == null) return undefined;
+    return { user, repo };
+}
+
 async function getData(
     file: TFile,
     manager: GitManager
@@ -136,21 +155,18 @@ async function getData(
             };
         }
     }
-    const res = remoteUrl.match(
-        /(?:^https:\/\/github\.com\/(.+)\/(.+?)(?:\.git)?$)|(?:^[a-zA-Z]+@github\.com:(.+)\/(.+?)(?:\.git)?$)/
-    );
+    const res = parseGitHubRemote(remoteUrl);
     if (res == null) {
         return {
             result: "failure",
             reason: "Could not parse remote url",
         };
     } else {
-        const [isGitHub, httpsUser, httpsRepo, sshUser, sshRepo] = res;
         return {
             result: "success",
-            isGitHub: !!isGitHub,
-            repo: httpsRepo ?? sshRepo ?? "",
-            user: httpsUser ?? sshUser ?? "",
+            isGitHub: true,
+            repo: res.repo,
+            user: res.user,
             branch: branch,
             filePath: filePath,
         };
