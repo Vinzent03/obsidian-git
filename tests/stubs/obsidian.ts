@@ -107,6 +107,7 @@ export class ItemView {}
 export class MarkdownView {}
 export class WorkspaceLeaf {}
 export class PluginSettingTab {}
+export class SettingPage {}
 export class Modal {}
 export class SuggestModal<_T> {}
 export class FuzzySuggestModal<_T> {}

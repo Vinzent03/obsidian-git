@@ -34,6 +34,8 @@ function configurePlugin(
         ...plugin.settings,
         basePath: options.basePath ?? "",
         gitDir: "",
+        // Tests opt in explicitly with isolated shell startup files.
+        importShellEnvironment: false,
     };
     plugin.localStorage = {
         ...plugin.localStorage,

@@ -662,25 +662,64 @@ export default class ObsidianGit extends Plugin {
     }
 
     async changeGitPath(path: string): Promise<GitActionResult<void>> {
-        return runGitAction(this, async () => {
+        return this.queueGitReconfiguration(async () => {
             this.localStorage.setGitPath(path);
             await this.gitManager.updateGitPath(path || "git");
         });
     }
 
     async reloadGitManager(): Promise<GitActionResult<void>> {
-        return runGitAction(this, async () => {
-            if (!(this.gitManager instanceof SimpleGit)) {
+        return this.queueGitReconfiguration(async () => {
+            const manager = this.gitManager;
+            if (!(manager instanceof SimpleGit)) {
                 throw new Error(
                     "Reloading native Git is only supported on desktop"
                 );
             }
-            await this.gitManager.setGitInstance();
+            await manager.setGitInstance(false, true);
+        });
+    }
+
+    /** Keep command/UI readiness consistent with a Git configuration update. */
+    private async reconfigureGitManager(
+        update: () => Promise<void>
+    ): Promise<void> {
+        this.gitReady = false;
+        this.repositoryMissing = false;
+        this.app.workspace.trigger("obsidian-git:repository-state-changed");
+        try {
+            await update();
+            const result = await this.gitManager.checkRequirements();
+            this.repositoryMissing = result === "missing-repo";
+            if (result !== "valid") {
+                throw new Error(
+                    result === "missing-git"
+                        ? "Cannot run Git with the configured environment. Check Git's Advanced settings and reload."
+                        : "Cannot find a Git repository at the configured location."
+                );
+            }
+            this.gitReady = true;
+        } finally {
+            this.app.workspace.trigger("obsidian-git:repository-state-changed");
+        }
+    }
+
+    private queueGitReconfiguration(
+        update: () => Promise<void>
+    ): Promise<GitActionResult<void>> {
+        return new Promise((resolve) => {
+            this.promiseQueue.addTask(
+                () =>
+                    runGitAction(this, () =>
+                        this.reconfigureGitManager(update)
+                    ),
+                (result) => resolve(result ?? { status: "cancelled" })
+            );
         });
     }
 
     async changeBasePath(path: string): Promise<GitActionResult<void>> {
-        return runGitAction(this, async () => {
+        return this.queueGitReconfiguration(async () => {
             this.settings.basePath = path;
             await this.saveSettings();
             await this.gitManager.updateBasePath(path);

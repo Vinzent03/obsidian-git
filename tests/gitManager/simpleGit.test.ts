@@ -20,6 +20,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { GitActions } from "../../src/gitActions";
 import { GitOperation, type GitProgress } from "../../src/types";
 import { SimpleGit } from "../../src/gitManager/simpleGit";
+import * as shellEnvironment from "../../src/gitManager/shellEnvironment";
+import { AskpassServer } from "../../src/gitManager/askpassServer";
 import { withCleanup } from "../helpers/cleanup";
 import { createFakePlugin, type FakePlugin } from "../helpers/createFakePlugin";
 import { createEmptyRepo, createRepoWithOrigin } from "../helpers/gitRepo";
@@ -141,6 +143,159 @@ async function createPullConflict(repo: {
 }
 
 describe("SimpleGit.setGitInstance", () => {
+    it.skipIf(process.platform === "win32")(
+        "rejects a Git executable whose version check exits unsuccessfully",
+        async () => {
+            const { manager, plugin, repo } = withCleanup(
+                await createSimpleGitTestContext()
+            );
+            const gitPath = path.join(repo.dir, "broken-git");
+            writeFileSync(gitPath, `#!${process.execPath}\nprocess.exit(2);`, {
+                mode: 0o755,
+            });
+            plugin.localStorage.getGitPath = () => gitPath;
+            const logError = vi
+                .spyOn(console, "error")
+                .mockImplementation(() => {});
+            onTestFinished(() => logError.mockRestore());
+            await expect(manager.setGitInstance()).rejects.toThrow(
+                "Cannot run Git executable"
+            );
+            expect(() => manager.git).toThrow("Git is unavailable");
+        }
+    );
+
+    it("invalidates a partially initialized client and cleans up a failed askpass bridge", async () => {
+        const { manager, plugin, repo } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        mkdirSync(path.join(repo.repoPath, ".obsidian/plugins/obsidian-git"), {
+            recursive: true,
+        });
+        vi.stubEnv("SSH_ASKPASS", undefined);
+        const start = vi
+            .spyOn(AskpassServer.prototype, "start")
+            .mockRejectedValue(new Error("Askpass startup failed"));
+        const stop = vi.spyOn(AskpassServer.prototype, "stop");
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+            start.mockRestore();
+            stop.mockRestore();
+        });
+        plugin.localStorage.getEnvVars = () => [];
+        await expect(manager.setGitInstance()).rejects.toThrow(
+            "Askpass startup failed"
+        );
+        expect(stop).toHaveBeenCalledOnce();
+        expect(() => manager.git).toThrow("Git is unavailable");
+    });
+
+    it.skipIf(process.platform === "win32")(
+        "caches shell imports, preserves explicit overrides, and refreshes or disables on reload",
+        async () => {
+            const { manager, plugin } = withCleanup(
+                await createSimpleGitTestContext()
+            );
+            const resolver = vi
+                .spyOn(shellEnvironment, "resolveShellEnvironment")
+                .mockResolvedValue({
+                    ...process.env,
+                    GIT_AUTHOR_NAME: "Shell Author",
+                });
+            onTestFinished(() => resolver.mockRestore());
+            plugin.settings.importShellEnvironment = true;
+            const author = async () =>
+                (await manager.git.raw(["var", "GIT_AUTHOR_IDENT"])).split(
+                    " <"
+                )[0];
+            const inheritedAuthor = await author();
+            await manager.setGitInstance();
+            expect(await author()).toBe("Shell Author");
+            await manager.setGitInstance();
+            expect(resolver).toHaveBeenCalledTimes(1);
+
+            plugin.localStorage.getEnvVars = () => [
+                "SSH_ASKPASS=test",
+                "GIT_AUTHOR_NAME=Explicit Author",
+            ];
+            await manager.setGitInstance();
+            expect(await author()).toBe("Explicit Author");
+
+            plugin.localStorage.getEnvVars = () => ["SSH_ASKPASS=test"];
+            resolver.mockResolvedValue({
+                ...process.env,
+                GIT_AUTHOR_NAME: "Refreshed Author",
+            });
+            await manager.setGitInstance(false, true);
+            expect(await author()).toBe("Refreshed Author");
+            expect(resolver).toHaveBeenCalledTimes(2);
+
+            plugin.settings.importShellEnvironment = false;
+            await manager.setGitInstance(false, true);
+            expect(await author()).toBe(inheritedAuthor);
+            expect(resolver).toHaveBeenCalledTimes(2);
+        }
+    );
+
+    it.skipIf(process.platform === "win32")(
+        "reports import failure once and continues using inherited settings",
+        async () => {
+            const { manager, plugin } = withCleanup(
+                await createSimpleGitTestContext()
+            );
+            const resolver = vi
+                .spyOn(shellEnvironment, "resolveShellEnvironment")
+                .mockRejectedValue(new Error("Shell import timed out"));
+            onTestFinished(() => resolver.mockRestore());
+            plugin.settings.importShellEnvironment = true;
+            await manager.setGitInstance();
+            expect(await manager.checkRequirements()).toBe("valid");
+            const error = plugin.displayError.mock.calls[0]?.[0] as Error;
+            expect(error).toBeInstanceOf(Error);
+            expect(error.message).toContain(
+                "Using Obsidian's inherited environment"
+            );
+            await manager.setGitInstance();
+            expect(resolver).toHaveBeenCalledTimes(1);
+            expect(plugin.displayError).toHaveBeenCalledTimes(1);
+        }
+    );
+
+    it.skipIf(process.platform === "win32")(
+        "cancels shell import on unload without installing a new Git client",
+        async () => {
+            const { manager, plugin } = withCleanup(
+                await createSimpleGitTestContext()
+            );
+            const resolver = vi
+                .spyOn(shellEnvironment, "resolveShellEnvironment")
+                .mockImplementation(
+                    ({ signal }) =>
+                        new Promise((_resolve, reject) => {
+                            signal.addEventListener(
+                                "abort",
+                                () =>
+                                    reject(
+                                        new DOMException(
+                                            "Cancelled",
+                                            "AbortError"
+                                        )
+                                    ),
+                                { once: true }
+                            );
+                        })
+                );
+            onTestFinished(() => resolver.mockRestore());
+            plugin.settings.importShellEnvironment = true;
+            const initializing = manager.setGitInstance();
+            await vi.waitFor(() => expect(resolver).toHaveBeenCalledTimes(1));
+            manager.unload();
+            await initializing;
+            expect(() => manager.git).toThrow("Git is unavailable");
+            expect(plugin.displayError).not.toHaveBeenCalled();
+        }
+    );
+
     it.skipIf(process.platform === "win32").each(["paths", "variables"])(
         "uses configured %s for discovery, execution, requirement checks, and reload",
         async (source) => {

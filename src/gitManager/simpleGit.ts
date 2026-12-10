@@ -40,22 +40,71 @@ import { impossibleBranch, spawnAsync, splitRemoteBranch } from "../utils";
 import { AskpassServer } from "./askpassServer";
 import { GitManager } from "./gitManager";
 import { buildGitEnvironment } from "./gitEnvironment";
+import { resolveShellEnvironment } from "./shellEnvironment";
 
 export class SimpleGit extends GitManager {
-    git!: simple.SimpleGit;
+    private gitClient: simple.SimpleGit | undefined;
+    get git(): simple.SimpleGit {
+        if (!this.gitClient) {
+            throw new Error(
+                "Git is unavailable. Check the Git executable and environment settings, then reload Git."
+            );
+        }
+        return this.gitClient;
+    }
+    set git(client: simple.SimpleGit) {
+        this.gitClient = client;
+    }
     absoluteRepoPath!: string;
     private askpassServer: AskpassServer | undefined;
     private unloaded = false;
     private gitEnvironment: NodeJS.ProcessEnv = { ...process.env };
+    private shellEnvironment: Promise<NodeJS.ProcessEnv> | undefined;
+    private shellEnvironmentAbort: AbortController | undefined;
+    private initialization = 0;
     useDefaultWindowsGitPath: boolean = false;
     constructor(plugin: ObsidianGit) {
         super(plugin);
     }
 
-    async setGitInstance(ignoreError = false): Promise<void> {
+    async setGitInstance(
+        ignoreError = false,
+        refreshShellEnvironment = false
+    ): Promise<void> {
         if (this.unloaded) return;
+        const initialization = ++this.initialization;
+        this.invalidateGitClient();
+        try {
+            await this.configureGitInstance(
+                initialization,
+                ignoreError,
+                refreshShellEnvironment
+            );
+        } catch (error) {
+            if (initialization === this.initialization) {
+                this.invalidateGitClient();
+            }
+            throw error;
+        }
+    }
+
+    private invalidateGitClient(): void {
+        this.gitClient = undefined;
         this.askpassServer?.stop();
         this.askpassServer = undefined;
+    }
+
+    private async configureGitInstance(
+        initialization: number,
+        ignoreError: boolean,
+        refreshShellEnvironment: boolean
+    ): Promise<void> {
+        const isCurrent = () =>
+            !this.unloaded && initialization === this.initialization;
+        if (refreshShellEnvironment) {
+            this.shellEnvironmentAbort?.abort();
+            this.shellEnvironment = undefined;
+        }
         const adapter = this.app.vault.adapter as FileSystemAdapter;
         const vaultBasePath = adapter.getBasePath();
         let basePath = vaultBasePath;
@@ -74,9 +123,11 @@ export class SimpleGit extends GitManager {
                 new Notice("ObsidianGit: Base path does not exist");
             }
         }
-        if (this.unloaded) return;
+        if (!isCurrent()) return;
+        const inherited = await this.getShellEnvironment(vaultBasePath);
+        if (!isCurrent()) return;
         const envs = buildGitEnvironment({
-            inherited: process.env,
+            inherited,
             additionalPaths: this.plugin.localStorage.getPATHPaths(),
             variables: this.plugin.localStorage.getEnvVars(),
             gitDir: this.plugin.settings.gitDir,
@@ -84,7 +135,7 @@ export class SimpleGit extends GitManager {
         });
         this.gitEnvironment = envs;
         const gitInstalled = await this.isGitInstalled();
-        if (this.unloaded) return;
+        if (!isCurrent()) return;
         if (gitInstalled) {
             this.absoluteRepoPath = basePath;
 
@@ -168,7 +219,7 @@ export class SimpleGit extends GitManager {
                 this.absoluteRepoPath = absoluteRoot;
                 await this.git.cwd(absoluteRoot);
             }
-            if (this.unloaded) return;
+            if (!isCurrent()) return;
 
             const absolutePluginConfigPath = path.join(
                 vaultBasePath,
@@ -187,7 +238,7 @@ export class SimpleGit extends GitManager {
             );
             await fsPromises.rm(legacyInput, { force: true });
             await fsPromises.rm(`${legacyInput}.response`, { force: true });
-            if (this.unloaded) return;
+            if (!isCurrent()) return;
 
             if (envs["SSH_ASKPASS"] == undefined) {
                 if (!(await this.startAskpass(askPassPath, envs))) return;
@@ -200,12 +251,49 @@ export class SimpleGit extends GitManager {
                 // is forced, including on Windows.
                 envs["SSH_ASKPASS_REQUIRE"] = "force";
             }
-            if (this.unloaded) return;
+            if (!isCurrent()) return;
 
             envs["OBSIDIAN_GIT"] = "1";
 
             this.git = this.git.env(envs);
+        } else {
+            throw new Error(
+                `Cannot run Git executable '${this.plugin.localStorage.getGitPath() || "git"}' with the configured environment. Check Git's Advanced settings and reload.`
+            );
         }
+    }
+
+    private getShellEnvironment(cwd: string): Promise<NodeJS.ProcessEnv> {
+        const inherited = { ...process.env };
+        if (
+            !["darwin", "linux"].includes(process.platform) ||
+            !this.plugin.settings.importShellEnvironment
+        ) {
+            return Promise.resolve(inherited);
+        }
+        if (!this.shellEnvironment) {
+            const controller = new AbortController();
+            this.shellEnvironmentAbort = controller;
+            this.shellEnvironment = resolveShellEnvironment({
+                inherited,
+                cwd,
+                signal: controller.signal,
+            }).catch((error: unknown) => {
+                if (!controller.signal.aborted) {
+                    const message =
+                        error instanceof Error
+                            ? error.message
+                            : "Unknown shell error";
+                    this.plugin.displayError(
+                        new Error(
+                            `${message}. Using Obsidian's inherited environment for Git. You can disable Import shell environment in Git's Advanced settings.`
+                        )
+                    );
+                }
+                return inherited;
+            });
+        }
+        return this.shellEnvironment;
     }
 
     private toGitProgress(
@@ -389,8 +477,9 @@ export class SimpleGit extends GitManager {
 
     unload(): void {
         this.unloaded = true;
-        this.askpassServer?.stop();
-        this.askpassServer = undefined;
+        this.invalidateGitClient();
+        this.shellEnvironmentAbort?.abort();
+        this.shellEnvironment = undefined;
     }
 
     async status(opts?: { path?: string }): Promise<Status> {
@@ -1283,7 +1372,7 @@ export class SimpleGit extends GitManager {
     async checkRequirements(): Promise<
         "valid" | "missing-repo" | "missing-git"
     > {
-        if (!(await this.isGitInstalled())) {
+        if (!this.gitClient || !(await this.isGitInstalled())) {
             return "missing-git";
         }
         if (!(await this.git.checkIsRepo())) {
@@ -1747,7 +1836,7 @@ export class SimpleGit extends GitManager {
             env: this.gitEnvironment,
         });
 
-        if (command.error) {
+        if (command.error || command.code !== 0) {
             if (Platform.isWin && !gitPath) {
                 this.plugin.log(
                     `Git not found in PATH. Checking standard installation path(${DEFAULT_WIN_GIT_PATH}) of Git for Windows.`
@@ -1757,14 +1846,24 @@ export class SimpleGit extends GitManager {
                     ["--version"],
                     { env: this.gitEnvironment }
                 );
-                if (command.error) {
-                    console.error(command.error);
+                if (command.error || command.code !== 0) {
+                    console.error(
+                        command.error ??
+                            new Error(
+                                `Git version check exited with code ${command.code}`
+                            )
+                    );
                     return false;
                 } else {
                     this.useDefaultWindowsGitPath = true;
                 }
             } else {
-                console.error(command.error);
+                console.error(
+                    command.error ??
+                        new Error(
+                            `Git version check exited with code ${command.code}`
+                        )
+                );
                 return false;
             }
         } else {

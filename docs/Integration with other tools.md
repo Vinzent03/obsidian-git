@@ -1,4 +1,6 @@
-Most issues with the integration of other installable tools are that their installation path is not added to the `PATH` environment variable. The `PATH` environment variable contains the directories where to search for executable programs. You probably don't have issues with executing your tools from the terminal, because you edited the `PATH` in your  `.bashrc`,`.zshrc`, but those files only apply to your shell and not to desktop applications like Obsidian. So some installation directories are missing in the `PATH` and the plugin can't find them.
+Git finds external tools through the `PATH` environment variable. On macOS and Linux, the plugin imports your shell environment by default, including PATH entries configured for Homebrew and other package managers. See [shell environment setup and troubleshooting](Authentication.md#shell-environment-on-macos-and-linux), including Bash's startup-file rules and the Advanced setting to disable import.
+
+If import is disabled or fails, or a tool still cannot be found, add its installation directory to **Advanced → Additional PATH environment variable paths**, one directory per line, and click **Reload with new environment variables**. The manual steps below remain available for those cases.
 
 # Git Large File Storage
 Git Large File Storage is supported, but may need a bit configuration for the plugin to find the `git-lfs` executable.

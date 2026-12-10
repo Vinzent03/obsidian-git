@@ -1,7 +1,24 @@
 ---
 aliases:
-  - "04 Authentication"
+    - "04 Authentication"
 ---
+
+# Shell environment on macOS and Linux
+
+The plugin imports your shell's exported environment by default on macOS and Linux. This helps Git find tools installed through Homebrew or other package managers, SSH agent sockets, and settings such as `GNUPGHOME` that work in your terminal but are missing when Obsidian is launched from the desktop.
+
+The plugin starts your configured shell (`SHELL`, or your account's default shell) as an interactive login shell. Bash, Zsh, and Fish are supported. Their normal startup rules apply:
+
+- Zsh reads `.zprofile` and `.zshrc`, respecting `ZDOTDIR`.
+- Bash reads the first available `.bash_profile`, `.bash_login`, or `.profile`. It reads `.bashrc` only if that profile sources it.
+- Fish reads its configuration snippets and `config.fish`.
+
+The environment is cached for the Git manager's lifetime. After editing your shell configuration, use **Settings → Git → Advanced → Reload with new environment variables**, or restart Obsidian. To opt out, turn off **Import shell environment** in Advanced; the toggle reloads Git automatically.
+
+**Additional environment variables** override imported values. **Additional PATH environment variable paths** are prepended to the inherited/imported PATH, unless you explicitly replace PATH in Additional environment variables. Enter literal values: no `export`, surrounding quotes, `$HOME`, or `~` expansion.
+
+Import has a 10-second timeout. If startup fails, takes too long, or the shell is unsupported, the plugin reports the problem and uses Obsidian's inherited environment with your explicit overrides. Shell startup runs without a terminal: keep password prompts, automatic terminal sessions, and other terminal-only startup commands guarded. Shell scripts can check `OBSIDIAN_GIT_RESOLVING_ENVIRONMENT=1` to skip such commands. Aliases, functions, prompt hooks (including per-directory environment activation), and terminal-only pinentry are not imported. Sandbox restrictions such as Flatpak's access to host executables still apply.
+
 # macOS
 
 ## HTTPS
@@ -18,11 +35,23 @@ You have to do one authentication action (clone/pull/push) after setting the hel
 
 Remember you still have to setup ssh correctly, like adding your SSH key to the `ssh-agent`. GitHub provides a great documentation on how to [generate a new SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=mac#generating-a-new-ssh-key) and then on how to [add the SSH key to your ssh-agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=mac#adding-your-ssh-key-to-the-ssh-agent).
 
+### Third-party SSH agents and commit signing
+
+With SSH commit signing (`gpg.format=ssh`), Git normally invokes `ssh-keygen`. Its agent socket comes from `SSH_AUTH_SOCK`; an `IdentityAgent` entry in `~/.ssh/config` configures SSH authentication rather than `ssh-keygen` signing. Shell import can supply the socket if you export it in your shell startup configuration.
+
+Alternatively, set it explicitly in **Advanced → Additional environment variables**, for example for Bitwarden's macOS `.dmg` installation:
+
+```text
+SSH_AUTH_SOCK=/Users/yourname/.bitwarden-ssh-agent.sock
+```
+
+Use the actual absolute socket path for your agent. Bitwarden's App Store installation uses `/Users/yourname/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock`. See [Bitwarden's SSH agent documentation](https://bitwarden.com/help/ssh-agent/) for current paths. Click **Reload with new environment variables** and try committing again. `git log -1 --show-signature` displays the result; local verification of SSH signatures also requires a configured `gpg.ssh.allowedSignersFile`.
+
 # Windows
 
 ## HTTPS
 
-Ensure you are using Git 2.29 or higher and you are using Git Credential Manager as a credential helper. 
+Ensure you are using Git 2.29 or higher and you are using Git Credential Manager as a credential helper.
 You can verify this by executing the following snippet in a terminal, preferably in the directory where your vault/repository is located. It should output `manager`.
 
 ```bash
@@ -35,6 +64,7 @@ Just execute any authentication command like push/pull/clone and a pop window sh
 Alternatively, you can also leave that setting empty and always provide the username and password manually via the prompted modal in Obsidian. All available credential helpers are listed [here](https://git-scm.com/doc/credential-helpers).,
 
 ## SSH
+
 Remember you still have to setup ssh correctly, like adding your SSH key to the `ssh-agent`. GitHub provides a great documentation on how to [generate a new SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=windows#generating-a-new-ssh-key) and then on how to [add the SSH key to your ssh-agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=windows#adding-your-ssh-key-to-the-ssh-agent).
 
 # Linux
@@ -67,9 +97,11 @@ git config --global credential.helper \
 ```
 
 ### SSH_PASS Tools
-When Git is not connected to any terminal, so  you can't enter your username/password in the terminal, it relies on the `GIT_ASKPASS`/`SSH_ASKPASS` environment variable to provide an interface to the user to enter those values.
+
+When Git is not connected to any terminal, so you can't enter your username/password in the terminal, it relies on the `GIT_ASKPASS`/`SSH_ASKPASS` environment variable to provide an interface to the user to enter those values.
 
 #### Native SSH_ASKPASS
+
 In case you don't want to store it permanently you can install `ksshaskpass` (it's preinstalled on KDE systems) and set it as binary to ask for the password.
 
 To use `ksshaskpass` in Obsidian as the tool for `SSH_ASKPASS` add the following line to the "Additional Environment Variables" in the plugin's settings in the "Advanced" section.
@@ -81,7 +113,9 @@ SSH_ASKPASS=ksshaskpass
 You should get a new window to enter your username/password when using a Git action needing authentication now.
 
 #### SSH_PASS integrated in Obsidian
+
 If no other `SSH_ASKPASS` program is set, the plugin provides an integrated script that opens a modal in Obsidian whenever Git asks for a username, password, or SSH passphrase. The script requires `curl` to be available in the Git process's `PATH`.
 
 ## SSH
-With one of the above [[#SSH_PASS Tools]]  installed to enter your passphrase, you can use ssh with a passphrase. Remember you still have to setup ssh correctly, like adding your SSH key to the `ssh-agent`. GitHub provides a great documentation on how to [generate a new SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=linux#generating-a-new-ssh-key) and then on how to [add the SSH key to your ssh-agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=linuxu#adding-your-ssh-key-to-the-ssh-agent).
+
+With one of the above [[#SSH_PASS Tools]] installed to enter your passphrase, you can use ssh with a passphrase. Remember you still have to setup ssh correctly, like adding your SSH key to the `ssh-agent`. GitHub provides a great documentation on how to [generate a new SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=linux#generating-a-new-ssh-key) and then on how to [add the SSH key to your ssh-agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=linuxu#adding-your-ssh-key-to-the-ssh-agent).

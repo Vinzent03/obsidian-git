@@ -51,12 +51,19 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
+            - name: Install shells for integration tests
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y bash zsh fish
+                  command -v bash
+                  command -v zsh
+                  command -v fish
             - uses: pnpm/action-setup@v6
               with:
                   version: latest
             - name: Install modules
               run: pnpm install
-            - name: Run build
+            - name: Run tests
               run: pnpm run test
     build:
         runs-on: ubuntu-latest

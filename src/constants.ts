@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: ObsidianGitSettings = {
     autoPullInterval: 0,
     autoPullOnBoot: false,
     gitTimeout: 120,
+    importShellEnvironment: true,
     autoCommitGlobMode: "exclude",
     autoCommitGlobs: "",
     disablePush: false,
