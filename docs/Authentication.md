@@ -18,6 +18,14 @@ You have to do one authentication action (clone/pull/push) after setting the hel
 
 Remember you still have to setup ssh correctly, like adding your SSH key to the `ssh-agent`. GitHub provides a great documentation on how to [generate a new SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=mac#generating-a-new-ssh-key) and then on how to [add the SSH key to your ssh-agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent?platform=mac#adding-your-ssh-key-to-the-ssh-agent).
 
+If SSH commit signing already works in Terminal with a third-party SSH agent such as Bitwarden, but not in Obsidian, the Git processes started by the plugin may be using a different SSH agent socket from your shell. The plugin applies each `KEY=VALUE` entry in Settings → Git → Advanced → `Additional environment variables` only to the Git processes it starts; it does not change Obsidian's own environment or other applications. Add your agent socket there and select `Reload with new environment variables`:
+
+```
+SSH_AUTH_SOCK=/Users/<username>/.bitwarden-ssh-agent.sock
+```
+
+Use the actual absolute socket path for your installation instead of copying this example. Bitwarden's current macOS documentation lists `/Users/<user>/.bitwarden-ssh-agent.sock` for the `.dmg` install and `/Users/<user>/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock` for the App Store install. Check the path in Bitwarden's [SSH agent documentation](https://bitwarden.com/help/ssh-agent/) for your Bitwarden version and installation type, and confirm that exact socket exists before configuring the plugin.
+
 # Windows
 
 ## HTTPS
