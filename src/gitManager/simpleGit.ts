@@ -1773,18 +1773,17 @@ export class SimpleGit extends GitManager {
             return undefined;
         }
 
-        // git -C <dir-of-file> rev-parse --show-toplevel
-        // returns the submodules repository root as an absolute path
-        let submoduleRoot = await this.git.raw(
+        // Resolve Git's relative root against our repository path, as in
+        // setGitInstance, so symlinks and WSL paths keep the same spelling.
+        const relativeRoot = await this.git.raw(
             [
                 "-C",
                 path.dirname(repositoryRelativeFile),
                 "rev-parse",
-                "--show-toplevel",
+                "--show-cdup",
             ],
             (err) => err && console.warn("get-submodule-of-file", err?.message)
         );
-        submoduleRoot = submoduleRoot.trim();
 
         // git -C <dir-of-file> rev-parse --show-superproject-working-tree
         // returns the parent git repository, if the file is in a submodule - otherwise empty.
@@ -1802,6 +1801,11 @@ export class SimpleGit extends GitManager {
             return undefined; // not in submodule
         }
 
+        const submoduleRoot = path.resolve(
+            this.absoluteRepoPath,
+            path.dirname(repositoryRelativeFile),
+            relativeRoot.trim()
+        );
         const absolutePath = path.join(
             this.absoluteRepoPath,
             repositoryRelativeFile

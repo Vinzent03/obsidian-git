@@ -5,7 +5,9 @@ import {
     mkdirSync,
     mkdtempSync,
     readFileSync,
+    realpathSync,
     rmSync,
+    symlinkSync,
     writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
@@ -401,7 +403,7 @@ describe("SimpleGit.setGitInstance", () => {
 
         expect(manager.absoluteRepoPath).toBe(repo.repoPath);
         expect(await manager.git.revparse("--show-toplevel")).toBe(
-            repo.repoPath
+            realpathSync(repo.repoPath)
         );
     });
 });
@@ -510,10 +512,15 @@ describe("SimpleGit inactivity timeout", () => {
 });
 
 describe("SimpleGit filesystem paths in a nested vault", () => {
-    async function createContext() {
+    async function createContext(symlinked = false) {
         return withCleanup(
             await createSimpleGitTestContext({
                 getVaultOptions: (repo) => {
+                    let repoPath = repo.repoPath;
+                    if (symlinked) {
+                        repoPath = path.join(repo.dir, "linked-worktree");
+                        symlinkSync(repo.repoPath, repoPath, "junction");
+                    }
                     repo.write("obsidian/vault/note.md", "vault\n");
                     mkdirSync(
                         path.join(
@@ -523,7 +530,7 @@ describe("SimpleGit filesystem paths in a nested vault", () => {
                         { recursive: true }
                     );
                     return {
-                        vaultPath: path.join(repo.repoPath, "obsidian/vault"),
+                        vaultPath: path.join(repoPath, "obsidian/vault"),
                     };
                 },
             })
@@ -553,8 +560,8 @@ describe("SimpleGit filesystem paths in a nested vault", () => {
         ).toBe(false);
     });
 
-    it("finds a submodule outside the vault using repository-relative paths", async () => {
-        const { repo, manager } = await createContext();
+    it("finds a submodule outside a symlinked vault using repository-relative paths", async () => {
+        const { repo, manager } = await createContext(true);
         await simpleGit({
             baseDir: repo.repoPath,
             unsafe: { allowUnsafeProtocolOverride: true },
@@ -566,10 +573,14 @@ describe("SimpleGit filesystem paths in a nested vault", () => {
             repo.remotePath,
             "submodules/example",
         ]);
+        const submodulePath = path.join(
+            repo.dir,
+            "linked-worktree/submodules/example"
+        );
         await expect(
             manager.getSubmoduleOfFile("submodules/example/note.md")
         ).resolves.toEqual({
-            submodule: path.join(repo.repoPath, "submodules/example"),
+            submodule: submodulePath,
             relativeFilepath: "note.md",
         });
         await expect(
