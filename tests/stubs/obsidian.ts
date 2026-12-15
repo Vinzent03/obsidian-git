@@ -103,7 +103,9 @@ export class Menu {
     showAtPosition(): void {}
 }
 
-export class ItemView {}
+export class ItemView {
+    async setState(): Promise<void> {}
+}
 export class MarkdownView {}
 export class WorkspaceLeaf {}
 export class PluginSettingTab {}
