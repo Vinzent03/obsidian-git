@@ -182,10 +182,7 @@ export default class SplitDiffView extends ItemView {
     async setState(state: DiffViewState, _: ViewStateResult): Promise<void> {
         this.state = state;
 
-        if (Platform.isMobile) {
-            //Update view title on mobile only to show the file name of the diff
-            this.leaf.view.titleEl.textContent = this.getDisplayText();
-        }
+        this.leaf.view.titleEl.textContent = this.getDisplayText();
         await super.setState(state, _);
 
         await this.createMergeView();
