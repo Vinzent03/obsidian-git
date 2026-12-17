@@ -86,6 +86,10 @@
 <main
     onmouseover={hover}
     onclick={mainClick}
+    onmousedown={(event) => {
+        // Prevent autoscroll before auxclick opens the diff.
+        if (event.button === 1) event.preventDefault();
+    }}
     onauxclick={(event) => {
         event.stopPropagation();
         if (event.button == 2)
