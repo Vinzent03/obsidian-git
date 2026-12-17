@@ -25,8 +25,17 @@ function createPlugin() {
     } as unknown as ConstructorParameters<typeof CustomMessageModal>[0];
 }
 
-function openModal() {
-    const modal = new CustomMessageModal(createPlugin());
+function openModal(
+    paths: string[] = [],
+    stagedOutsideVault = 0,
+    fromAuto = false
+) {
+    const modal = new CustomMessageModal(
+        createPlugin(),
+        paths,
+        stagedOutsideVault,
+        fromAuto
+    );
     const result = modal.openAndGetResult();
     const content = (modal as unknown as { contentEl: FakeElement }).contentEl;
     const textarea = content.find("textarea");
@@ -147,6 +156,36 @@ describe("shouldSubmitOnEnter", () => {
 });
 
 describe("CustomMessageModal", () => {
+    it("identifies automatic commits in the title", () => {
+        const { modal } = openModal(["note.md"], 0, true);
+        expect(modal.titleEl.textContent).toBe("Automatic commit message");
+        modal.close();
+    });
+
+    it("lists partially staged paths once and counts staged files outside the vault", () => {
+        const { content, modal } = openModal(
+            ["work/note.md", "home/note.md", "work/note.md"],
+            2
+        );
+        expect(content.find("summary")?.textContent).toBe(
+            "Changes to commit (4)"
+        );
+        expect(
+            content.find("ul")?.children.map((item) => item.textContent)
+        ).toEqual([
+            "work/note.md",
+            "home/note.md",
+            "2 staged files outside the vault",
+        ]);
+        modal.close();
+    });
+
+    it("omits the list when there are no paths to show", () => {
+        const { content, modal } = openModal();
+        expect(content.find("details")).toBeUndefined();
+        modal.close();
+    });
+
     it.each([
         { isMacOS: false, shortcut: "Ctrl ↵" },
         { isMacOS: true, shortcut: "⌘ ↵" },

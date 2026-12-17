@@ -60,6 +60,24 @@
     opacity: 0.75;
 }
 
+.obsidian-git-commit-files {
+    margin-bottom: var(--size-4-3);
+    font-size: var(--font-ui-small);
+}
+
+.obsidian-git-commit-files summary {
+    cursor: var(--cursor);
+}
+
+.obsidian-git-commit-files ul {
+    max-height: min(10em, 25vh);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    margin: var(--size-4-1) 0 0;
+    padding-inline-start: 1.5em;
+    color: var(--text-muted);
+}
+
 .obsidian-git-commit-message-input {
     width: 100%;
     min-height: 8em;

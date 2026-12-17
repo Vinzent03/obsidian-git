@@ -578,20 +578,17 @@ export class GitActions {
             selection = selected.selection;
         }
 
-        if (
-            await this.plugin.tools.hasTooBigFiles(
-                onlyStaged ? stagedFiles : [...stagedFiles, ...unstagedFiles]
-            )
-        ) {
+        const filesToCommit = onlyStaged
+            ? stagedFiles
+            : [...stagedFiles, ...unstagedFiles];
+        if (await this.plugin.tools.hasTooBigFiles(filesToCommit)) {
             return { status: "skipped", reason: "files-too-large" };
         }
 
-        const changesCountToCommit =
-            (onlyStaged ? 0 : unstagedFiles.length) +
-                stagedFiles.length +
-                status.stagedOutsideVault !==
-            0;
-        if (changesCountToCommit || mergeInProgress) {
+        if (
+            filesToCommit.length + status.stagedOutsideVault > 0 ||
+            mergeInProgress
+        ) {
             // The commit message from settings or previously set in the
             // source control view
             let cmtMessage =
@@ -615,13 +612,11 @@ export class GitActions {
 
             // An empty manual template means the user should enter a message.
             if (requestMessage || (!fromAuto && !cmtMessage?.trim())) {
-                if (!this.plugin.settings.disablePopups && fromAuto) {
-                    new Notice(
-                        "Auto backup: Please enter a custom commit message. Leave empty to abort"
-                    );
-                }
                 const modalMessage = await new CustomMessageModal(
-                    this.plugin
+                    this.plugin,
+                    filesToCommit.map((file) => file.vaultPath),
+                    status.stagedOutsideVault,
+                    fromAuto
                 ).openAndGetResult();
 
                 if (
