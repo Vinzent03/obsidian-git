@@ -1,5 +1,5 @@
 import { Errors } from "isomorphic-git";
-import { normalizePath, Notice, Platform, TFile, moment } from "obsidian";
+import { Notice, Platform, TFile, moment } from "obsidian";
 import * as fsPromises from "fs/promises";
 import { CustomMessageModal } from "src/ui/modals/customMessageModal";
 import { IsomorphicGit } from "./gitManager/isomorphicGit";
@@ -29,6 +29,7 @@ import type {
 } from "./types";
 import { GitConflictError } from "./types";
 import { BranchModal } from "./ui/modals/branchModal";
+import { CloneModal } from "./ui/modals/cloneModal";
 import { ChangedFilesModal } from "./ui/modals/changedFilesModal";
 import { GeneralModal } from "./ui/modals/generalModal";
 import {
@@ -163,83 +164,29 @@ export class GitActions {
             this.plugin,
             () => this.performCloneNewRepo()
         );
-        if (actionResult.status === "success") {
-            this.reportCloneRepositoryResult(actionResult.value);
+        if (
+            actionResult.status === "success" &&
+            actionResult.value.status === "cloned"
+        ) {
+            this.plugin.displayMessage("Cloned new repo.");
+            this.plugin.displayMessage("Please restart Obsidian");
         }
         return actionResult;
     }
 
     private async performCloneNewRepo(): Promise<CloneRepositoryResult> {
-        const url = await new GeneralModal(this.plugin, {
-            placeholder: "Enter remote URL",
-        }).openAndGetResult();
-        if (!url) {
-            return { status: "cancelled", reason: "no-url" };
-        }
+        const options = await new CloneModal(
+            this.plugin.app,
+            this.plugin.gitManager instanceof IsomorphicGit
+        ).openAndGetResult();
+        if (!options) return { status: "cancelled" };
 
-        const confirmOption = "Vault Root";
-        let dir = await new GeneralModal(this.plugin, {
-            options:
-                this.plugin.gitManager instanceof IsomorphicGit
-                    ? [confirmOption]
-                    : [],
-            placeholder:
-                "Enter directory for clone. It needs to be empty or not existent.",
-            allowEmpty: this.plugin.gitManager instanceof IsomorphicGit,
-        }).openAndGetResult();
-        if (dir === undefined) {
-            return { status: "cancelled", reason: "no-directory" };
-        }
-        if (dir === confirmOption) {
-            dir = ".";
-        }
-
-        dir = normalizePath(dir);
-        if (dir === "/") {
-            dir = ".";
-        }
-
-        if (dir === ".") {
-            const containsConflictDir = await new GeneralModal(this.plugin, {
-                options: ["NO", "YES"],
-                placeholder: `Does your remote repo contain a ${this.plugin.app.vault.configDir} directory at the root?`,
-                onlySelection: true,
-            }).openAndGetResult();
-            if (containsConflictDir === undefined) {
-                return { status: "cancelled", reason: "safety-declined" };
-            } else if (containsConflictDir === "YES") {
-                const deleteConfirmation =
-                    "DELETE ALL YOUR LOCAL CONFIG AND PLUGINS";
-                const shouldDelete =
-                    (await new GeneralModal(this.plugin, {
-                        options: ["Abort clone", deleteConfirmation],
-                        placeholder: `To avoid conflicts, the local ${this.plugin.app.vault.configDir} directory needs to be deleted.`,
-                        onlySelection: true,
-                    }).openAndGetResult()) === deleteConfirmation;
-                if (!shouldDelete) {
-                    return { status: "cancelled", reason: "safety-declined" };
-                }
-                await this.plugin.fileSystem.rmdir(
-                    this.plugin.app.vault.configDir,
-                    true
-                );
-            }
-        }
-
-        const depth = await new GeneralModal(this.plugin, {
-            placeholder: "Specify depth of clone. Leave empty for full clone.",
-            allowEmpty: true,
-        }).openAndGetResult();
-        if (depth === undefined) {
-            return { status: "cancelled", reason: "no-depth" };
-        }
-
-        let depthInt: number | undefined;
-        if (depth !== "") {
-            depthInt = parseInt(depth);
-            if (isNaN(depthInt)) {
-                return { status: "invalid", reason: "depth" };
-            }
+        const { url, dir, depth, deleteConfig } = options;
+        if (dir === "." && deleteConfig) {
+            await this.plugin.fileSystem.rmdir(
+                this.plugin.app.vault.configDir,
+                true
+            );
         }
 
         new Notice(`Cloning new repo into "${dir}"`);
@@ -252,7 +199,7 @@ export class GitActions {
             await this.plugin.gitManager.clone(
                 formatRemoteUrl(url),
                 dir,
-                depthInt
+                depth
             );
             if (customDir) {
                 await this.plugin.saveSettings();
@@ -262,38 +209,6 @@ export class GitActions {
             this.plugin.settings.basePath = oldBase;
             await this.plugin.saveSettings();
             throw error;
-        }
-    }
-
-    private reportCloneRepositoryResult(result: CloneRepositoryResult): void {
-        switch (result.status) {
-            case "cloned":
-                this.plugin.displayMessage("Cloned new repo.");
-                this.plugin.displayMessage("Please restart Obsidian");
-                return;
-            case "cancelled": {
-                const reason = result.reason;
-                switch (reason) {
-                    case "safety-declined":
-                    case "no-depth":
-                        this.plugin.displayMessage("Aborted clone");
-                        return;
-                    case "no-url":
-                    case "no-directory":
-                        return;
-                }
-                return;
-            }
-            case "invalid": {
-                const reason = result.reason;
-                switch (reason) {
-                    case "depth":
-                        this.plugin.displayMessage(
-                            "Invalid depth. Aborting clone."
-                        );
-                        return;
-                }
-            }
         }
     }
 

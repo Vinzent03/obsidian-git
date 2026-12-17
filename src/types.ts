@@ -344,12 +344,7 @@ export type DeleteRepositoryResult =
     { status: "deleted" } | { status: "not-found" } | { status: "cancelled" };
 
 export type CloneRepositoryResult =
-    | { status: "cloned" }
-    | {
-          status: "cancelled";
-          reason: "no-url" | "no-directory" | "safety-declined" | "no-depth";
-      }
-    | { status: "invalid"; reason: "depth" };
+    { status: "cloned" } | { status: "cancelled" };
 
 export type EditRemoteResult =
     | { status: "updated"; remote: string }

@@ -7,6 +7,8 @@ export type ElementOptions = {
 export class FakeElement {
     readonly children: FakeElement[] = [];
     readonly listeners = new Map<string, ((event: unknown) => void)[]>();
+    parentElement?: FakeElement;
+    checked = false;
     value = "";
     textContent = "";
 
@@ -15,6 +17,7 @@ export class FakeElement {
     createEl(tagName: string, options?: ElementOptions): FakeElement {
         const element = new FakeElement(tagName);
         if (options?.text) element.textContent = options.text;
+        element.parentElement = this;
         this.children.push(element);
         return element;
     }

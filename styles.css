@@ -972,3 +972,20 @@ div:hover > .git-gutter-marker.git-changedelete {
 .is-mobile .git-conflict-actions-widget .nav-action-button {
     flex: 1 1 auto;
 }
+
+.git-clone-form label {
+    display: block;
+    margin-top: var(--size-4-3);
+}
+
+.git-clone-form input[type="text"],
+.git-clone-form select {
+    display: block;
+    width: 100%;
+    margin-top: var(--size-4-1);
+}
+
+.git-clone-form div.mod-warning {
+    color: var(--text-error);
+    margin-top: var(--size-4-2);
+}
