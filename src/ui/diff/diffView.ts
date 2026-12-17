@@ -1,6 +1,6 @@
 import { html } from "diff2html";
 import type { EventRef, ViewStateResult, WorkspaceLeaf } from "obsidian";
-import { ItemView, Platform } from "obsidian";
+import { ItemView } from "obsidian";
 import { DIFF_VIEW_CONFIG } from "src/constants";
 import { SimpleGit } from "src/gitManager/simpleGit";
 import type ObsidianGit from "src/main";
@@ -50,10 +50,7 @@ export default class DiffView extends ItemView {
     async setState(state: DiffViewState, _: ViewStateResult): Promise<void> {
         this.state = state;
 
-        if (Platform.isMobile) {
-            //Update view title on mobile only to show the file name of the diff
-            this.leaf.view.titleEl.textContent = this.getDisplayText();
-        }
+        this.leaf.view.titleEl.textContent = this.getDisplayText();
 
         await this.refresh();
     }
