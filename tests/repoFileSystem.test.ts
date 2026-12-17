@@ -39,7 +39,11 @@ function createContext() {
         createBinary: vi.fn().mockResolvedValue(undefined),
         delete: vi.fn().mockResolvedValue(undefined),
     };
-    const fileManager = { trashFile: vi.fn().mockResolvedValue(undefined) };
+    const fileManager = {
+        trashFile: vi
+            .fn<App["fileManager"]["trashFile"]>()
+            .mockResolvedValue(true),
+    };
     const fileSystem = new RepoFileSystem({
         vault,
         fileManager,

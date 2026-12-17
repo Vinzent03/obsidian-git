@@ -142,7 +142,10 @@ export class RepoFileSystem {
     async trash(filePath: string): Promise<void> {
         filePath = this.normalize(filePath);
         const file = this.cached(filePath);
-        if (file) return this.app.fileManager.trashFile(file);
+        if (file) {
+            await this.app.fileManager.trashFile(file);
+            return;
+        }
         const stat = await this.stat(filePath);
         if (stat?.type === "folder") await this.rmdir(filePath, true);
         else await this.remove(filePath);
