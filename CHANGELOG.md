@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [2.45.0](https://github.com/Vinzent03/obsidian-git/compare/2.44.0...2.45.0) (2026-12-18)
+
+### Features
+
+* **desktop:** import shell environment for Git execution ([38e7a38](https://github.com/Vinzent03/obsidian-git/commit/38e7a38db383488d6c783cbe7e89f6c5b3f739a1))
+* show files to commit in modal when specifying auto commit message ([4b43e52](https://github.com/Vinzent03/obsidian-git/commit/4b43e52fe0e9d4bd0da353677d929ae4b6edbd1b)), closes [#1261](https://github.com/Vinzent03/obsidian-git/issues/1261)
+
+### Bug Fixes
+
+* **desktop:** properly parse additional env vars ([d393251](https://github.com/Vinzent03/obsidian-git/commit/d3932518a42bdfc40b7a7a7417c4b0f635f5f94a)), closes [#1252](https://github.com/Vinzent03/obsidian-git/issues/1252)
+* **desktop:** skip rebase in pull when local branch contains upstream ([#1257](https://github.com/Vinzent03/obsidian-git/issues/1257)) ([8048b4e](https://github.com/Vinzent03/obsidian-git/commit/8048b4e75903442ecf2df708d4be0f7e9297b950))
+* handle symlinked repository paths in submodule lookup ([6b3b8cf](https://github.com/Vinzent03/obsidian-git/commit/6b3b8cf0e6a3789606cfdf0abf4e8a724091c2b5))
+* **mobile:** correct commit timestamp in history ([92242ca](https://github.com/Vinzent03/obsidian-git/commit/92242ca7a64634d69d884bcaadc403feb397158b)), closes [#1031](https://github.com/Vinzent03/obsidian-git/issues/1031)
+* open in GitHub for remotes with credentials, ssh:// or a trailing slash ([#1265](https://github.com/Vinzent03/obsidian-git/issues/1265)) ([baadc29](https://github.com/Vinzent03/obsidian-git/commit/baadc2918b9dafbdd3840a7d07725d09160aef2a))
+* prevent middle-click autoscroll on source control file rows ([1cfcdea](https://github.com/Vinzent03/obsidian-git/commit/1cfcdead22574c2d19b14ad0def65fbec72849b1)), closes [#1060](https://github.com/Vinzent03/obsidian-git/issues/1060)
+* properly set title of diff view ([328c354](https://github.com/Vinzent03/obsidian-git/commit/328c35479ade8c1b986f2c676b2b53ed580e1858)), closes [#1268](https://github.com/Vinzent03/obsidian-git/issues/1268)
+* resolve discard modal cancellation ([#1260](https://github.com/Vinzent03/obsidian-git/issues/1260)) ([90fe84b](https://github.com/Vinzent03/obsidian-git/commit/90fe84b9ac2c75f7b0ec2b877ff9a98b733195a7))
+* throw specific error for unrelated histories on merge ([e1dff3a](https://github.com/Vinzent03/obsidian-git/commit/e1dff3af8c249ad56211a6a14c3698ff928bcd4b)), closes [#1264](https://github.com/Vinzent03/obsidian-git/issues/1264)
+* use configured environment for Git discovery ([bd9191f](https://github.com/Vinzent03/obsidian-git/commit/bd9191f5ddd30d8bf50007c3998c260eec836ac0))
+* wait for pending Git initialization before running commands ([8dfe4e2](https://github.com/Vinzent03/obsidian-git/commit/8dfe4e27f281452c1d5f0ca9c513ca34147115de))
+
+### Performance Improvements
+
+* skip the tree comparison when nothing is unpushed on mobile ([#1249](https://github.com/Vinzent03/obsidian-git/issues/1249)) ([b76b0d5](https://github.com/Vinzent03/obsidian-git/commit/b76b0d565d1681c1b638a65b164b6229d722b4a8))
+
 ## [2.44.0](https://github.com/Vinzent03/obsidian-git/compare/2.43.0...2.44.0) (2026-11-23)
 
 ### Features
