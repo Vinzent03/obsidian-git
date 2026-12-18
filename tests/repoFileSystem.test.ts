@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import * as fs from "fs/promises";
 import path from "path";
 import type { App, Stat } from "obsidian";
 import { normalizePath, Platform, TFile, TFolder } from "obsidian";
@@ -6,6 +7,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RepoFileSystem } from "../src/repoFileSystem";
 import { withCleanup } from "./helpers/cleanup";
 import { cleanupTempDirectory, createTempDirectory } from "./helpers/gitRepo";
+
+vi.mock("fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("fs/promises")>();
+    return { ...actual, stat: vi.fn(actual.stat) };
+});
 
 function createContext() {
     const root = createTempDirectory();
@@ -53,6 +59,7 @@ function createContext() {
 
 afterEach(() => {
     Platform.isDesktopApp = true;
+    vi.restoreAllMocks();
 });
 
 describe("RepoFileSystem", () => {
@@ -189,12 +196,13 @@ describe("RepoFileSystem", () => {
     });
 
     it("returns null for missing desktop files and propagates other filesystem errors", async () => {
-        const { fileSystem, vaultPath } = createContext();
+        const { fileSystem } = createContext();
         await expect(fileSystem.stat("missing.md")).resolves.toBeNull();
-        writeFileSync(path.join(vaultPath, "file.md"), "text");
-        await expect(fileSystem.stat("file.md/child")).rejects.toMatchObject({
+        const error = Object.assign(new Error("Not a directory"), {
             code: "ENOTDIR",
         });
+        vi.mocked(fs.stat).mockRejectedValueOnce(error);
+        await expect(fileSystem.stat("file.md/child")).rejects.toBe(error);
         await expect(fileSystem.read("missing.md")).rejects.toMatchObject({
             code: "ENOENT",
         });
