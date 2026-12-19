@@ -24,8 +24,8 @@ Furthermore, the following concepts are necessary:
 -   [Creating a transaction](https://codemirror.net/docs/ref/#state.EditorState.update)
 -   [Annotation within a transaction](https://codemirror.net/docs/ref/#state.Annotation)
 -   [ChangeSet](https://codemirror.net/docs/ref/#state.ChangeSet) (for the unsaved changes gutter update)
--   [Exmaple: Document Changes](https://codemirror.net/examples/change/)
--   [Example: Configuratoin and Extension](https://codemirror.net/examples/config/)
+-   [Example: Document Changes](https://codemirror.net/examples/change/)
+-   [Example: Configuration and Extension](https://codemirror.net/examples/config/)
 
 Given changes/updates of the file or file-view within Obsidian, we want to re-compute the line authoring (via [git-blame](https://git-scm.com/docs/git-blame)) and show it in the line gutters left to the editors.
 
@@ -87,7 +87,7 @@ These cases should be tested, when changes to this feature have been made.
 -   submodules
 -   vault root != repository root
 -   error in git blame result
--   open multiple files simultanously
+-   open multiple files simultaneously
 -   open same file multiple times - and edit
 -   open same files in multiple windows - and edit
 -   open empty tracked file and make edits. quick update should respond sensibly

@@ -128,7 +128,7 @@ Configuration:
 
 ![](assets/line-author-follow-config.png)
 
-## Soft and unintrusive ansynchronous view updates
+## Soft and unintrusive asynchronous view updates
 
 Since computing the line author information takes time (due to a `git blame` shell invocation)
 the result appears delayed. To minimize distraction and improve user experience,

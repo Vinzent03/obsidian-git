@@ -31,7 +31,7 @@ Make sure you have `3rd-party software` access enabled.
 
 ![[third-party-windows-git.png]]
 
-Enable Git Credential Manager. You can verify this for existing installations by executing the following. It should ouput `manager`.
+Enable Git Credential Manager. You can verify this for existing installations by executing the following. It should output `manager`.
 
 ```bash
 git config credential.helper
