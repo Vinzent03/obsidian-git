@@ -148,6 +148,7 @@ export class SimpleGit extends GitManager {
                         ? DEFAULT_WIN_GIT_PATH
                         : undefined),
                 config: ["core.quotepath=off"],
+                allowConfig: ["submodule.*.branch"],
                 // Both output streams reset the timer, including progress updates.
                 timeout: { block: timeoutSeconds * 1000 },
                 errors: (error) => {
@@ -956,17 +957,10 @@ export class SimpleGit extends GitManager {
         return this.withGitOperation(GitOperation.pull, async () => {
             try {
                 if (this.plugin.settings.updateSubmodules) {
-                    const args = [
-                        "update",
-                        "--remote",
-                        "--merge",
-                        "--recursive",
-                    ];
-                    const vaultPath = this.getVaultPathspec();
-                    if (vaultPath != undefined) {
-                        args.push("--", vaultPath);
-                    }
-                    await this.git.subModule(args);
+                    await this.updateSubmodules(
+                        this.absoluteRepoPath,
+                        this.getVaultPathspec()
+                    );
                 }
 
                 const branchInfo = await this.branchInfo();
@@ -1102,6 +1096,262 @@ export class SimpleGit extends GitManager {
             }
         }
         throw error;
+    }
+
+    /**
+     * Updates initialized submodules recursively via `git submodule update --remote --merge`.
+     * When neither `submodule.<name>.branch` nor `refs/remotes/<remote>/HEAD` is present,
+     * falls back to the submodule's configured tracking branch (or remote HEAD symref)
+     * so `submodule update --remote` does not fail with missing `origin/HEAD` (#806).
+     */
+    private async updateSubmodules(
+        repoPath: string,
+        pathspec?: string
+    ): Promise<void> {
+        const repoGit =
+            repoPath === this.absoluteRepoPath
+                ? this.git
+                : this.git.cwd({ path: repoPath, root: false });
+
+        if (!(await this.pathExists(path.join(repoPath, ".gitmodules")))) {
+            if (repoPath === this.absoluteRepoPath) {
+                const args = ["update", "--remote", "--merge", "--recursive"];
+                if (pathspec != undefined) {
+                    args.push("--", pathspec);
+                }
+                await repoGit.subModule(args);
+            }
+            return;
+        }
+
+        const { paths, urls, active, branches } =
+            await this.getSubmoduleConfigs(repoGit);
+        if (paths.size === 0) {
+            if (repoPath === this.absoluteRepoPath) {
+                const args = ["update", "--remote", "--merge", "--recursive"];
+                if (pathspec != undefined) {
+                    args.push("--", pathspec);
+                }
+                await repoGit.subModule(args);
+            }
+            return;
+        }
+
+        const scopedEntries = [...paths.entries()].filter(([_, subPath]) => {
+            if (pathspec == undefined) return true;
+            const normalized = subPath.replace(/\\/g, "/").replace(/\/+$/, "");
+            return (
+                normalized === pathspec || normalized.startsWith(`${pathspec}/`)
+            );
+        });
+        if (scopedEntries.length === 0) {
+            return;
+        }
+
+        const initializedSubmodules: {
+            name: string;
+            absSubPath: string;
+            fallbackBranch: string | undefined;
+        }[] = [];
+        for (const [name, subPath] of scopedEntries) {
+            const absSubPath = path.join(repoPath, subPath);
+            if (
+                active.get(name) === "false" ||
+                !urls.get(name) ||
+                !(await this.pathExists(path.join(absSubPath, ".git")))
+            ) {
+                continue;
+            }
+            const fallbackBranch = branches.get(name)
+                ? undefined
+                : await this.resolveSubmoduleFallbackBranch(absSubPath);
+            initializedSubmodules.push({ name, absSubPath, fallbackBranch });
+        }
+
+        if (initializedSubmodules.length === 0) {
+            return;
+        }
+
+        const configArgs: string[] = [];
+        for (const { name, fallbackBranch } of initializedSubmodules) {
+            if (fallbackBranch) {
+                configArgs.push(
+                    "-c",
+                    `submodule.${name}.branch=${fallbackBranch}`
+                );
+            }
+        }
+        const updateArgs = [
+            ...configArgs,
+            "submodule",
+            "update",
+            "--remote",
+            "--merge",
+        ];
+        if (pathspec != undefined) {
+            updateArgs.push("--", pathspec);
+        }
+        await repoGit.raw(updateArgs);
+
+        for (const { absSubPath } of initializedSubmodules) {
+            await this.updateSubmodules(absSubPath);
+        }
+    }
+
+    private async pathExists(targetPath: string): Promise<boolean> {
+        try {
+            await fsPromises.access(targetPath);
+            return true;
+        } catch (error) {
+            if (
+                error instanceof Error &&
+                "code" in error &&
+                (error.code === "ENOENT" || error.code === "ENOTDIR")
+            ) {
+                return false;
+            }
+            throw error;
+        }
+    }
+
+    private async getNullConfigEntries(
+        gitClient: simple.SimpleGit,
+        scopeArgs: string[],
+        pattern: string
+    ): Promise<{ key: string; value: string }[]> {
+        let output: string;
+        try {
+            output = await gitClient.raw([
+                "config",
+                ...scopeArgs,
+                "--null",
+                "--get-regexp",
+                pattern,
+            ]);
+        } catch {
+            return [];
+        }
+        const entries: { key: string; value: string }[] = [];
+        for (const record of output.split("\0")) {
+            const newlineIndex = record.indexOf("\n");
+            if (newlineIndex === -1) continue;
+            entries.push({
+                key: record.slice(0, newlineIndex),
+                value: record.slice(newlineIndex + 1).trim(),
+            });
+        }
+        return entries;
+    }
+
+    private async getSubmoduleConfigs(repoGit: simple.SimpleGit): Promise<{
+        paths: Map<string, string>;
+        urls: Map<string, string>;
+        active: Map<string, string>;
+        branches: Map<string, string>;
+    }> {
+        const [gitmodulesEntries, localEntries] = await Promise.all([
+            this.getNullConfigEntries(
+                repoGit,
+                ["--file", ".gitmodules"],
+                "^submodule\\..*\\.(path|branch)$"
+            ),
+            this.getNullConfigEntries(
+                repoGit,
+                ["--local"],
+                "^submodule\\..*\\.(url|active|branch)$"
+            ),
+        ]);
+        const paths = new Map<string, string>();
+        const urls = new Map<string, string>();
+        const active = new Map<string, string>();
+        const branches = new Map<string, string>();
+
+        const extractName = (
+            key: string,
+            suffix: string
+        ): string | undefined =>
+            key.startsWith("submodule.") && key.endsWith(suffix)
+                ? key.slice("submodule.".length, -suffix.length) || undefined
+                : undefined;
+
+        for (const { key, value } of gitmodulesEntries) {
+            if (!value) continue;
+            const pathName = extractName(key, ".path");
+            if (pathName) paths.set(pathName, value);
+            const branchName = extractName(key, ".branch");
+            if (branchName) branches.set(branchName, value);
+        }
+        for (const { key, value } of localEntries) {
+            if (!value) continue;
+            const urlName = extractName(key, ".url");
+            if (urlName) urls.set(urlName, value);
+            const activeName = extractName(key, ".active");
+            if (activeName) active.set(activeName, value);
+            const branchName = extractName(key, ".branch");
+            if (branchName) branches.set(branchName, value);
+        }
+        return { paths, urls, active, branches };
+    }
+
+    private async resolveSubmoduleFallbackBranch(
+        absSubPath: string
+    ): Promise<string | undefined> {
+        const subGit = this.git.cwd({ path: absSubPath, root: false });
+        const [rawBranch, branchConfigs] = await Promise.all([
+            subGit.raw(["symbolic-ref", "--quiet", "--short", "HEAD"]),
+            this.getNullConfigEntries(
+                subGit,
+                ["--local"],
+                "^branch\\..*\\.(remote|merge)$"
+            ),
+        ]);
+        const currentBranch = rawBranch.trim();
+
+        let remote = "origin";
+        let mergeRef: string | undefined;
+        if (currentBranch) {
+            const remoteKey = `branch.${currentBranch}.remote`;
+            const mergeKey = `branch.${currentBranch}.merge`;
+            for (const { key, value } of branchConfigs) {
+                if (key === remoteKey && value && value !== ".") {
+                    remote = value;
+                } else if (key === mergeKey && value) {
+                    mergeRef = value;
+                }
+            }
+        }
+
+        const remoteHeadRef = `refs/remotes/${remote}/HEAD`;
+        const existingRemoteHead = (
+            await subGit.raw([
+                "for-each-ref",
+                "--format=%(refname)",
+                remoteHeadRef,
+            ])
+        ).trim();
+        if (existingRemoteHead === remoteHeadRef) {
+            return undefined;
+        }
+
+        if (mergeRef?.startsWith("refs/heads/")) {
+            const upstreamBranch = mergeRef.slice("refs/heads/".length);
+            if (upstreamBranch) {
+                return upstreamBranch;
+            }
+        }
+
+        const lsRemote = await subGit.raw([
+            "ls-remote",
+            "--symref",
+            remote,
+            "HEAD",
+        ]);
+        const symrefMatch = lsRemote.match(/^ref: refs\/heads\/(.+)\tHEAD$/m);
+        const oidMatch = lsRemote.match(/^[0-9a-f]{40,64}\tHEAD$/m);
+        if (symrefMatch?.[1] && oidMatch) {
+            return symrefMatch[1];
+        }
+        return undefined;
     }
 
     async push(): Promise<PushResult> {
