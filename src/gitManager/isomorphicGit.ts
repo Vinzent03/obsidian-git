@@ -716,14 +716,23 @@ export class IsomorphicGit extends GitManager {
             filepaths.map((path) => toKey(this.getRelativeVaultPath(path)))
         );
         const gitDir = `${toKey(this.getGitDirPath())}/`;
+        const isSkipped = (path: string) => {
+            const key = toKey(path);
+            return !key.startsWith(gitDir) && !allowed.has(key);
+        };
         const promises = this.fs.promises;
         return {
             promises: {
                 ...promises,
                 writeFile: async (path, data) => {
-                    const key = toKey(path);
-                    if (!key.startsWith(gitDir) && !allowed.has(key)) return;
+                    if (isSkipped(path)) return;
                     return promises.writeFile(path, data);
+                },
+                // isomorphic-git >= 1.45 removes each file before rewriting
+                // it, so a skipped write must skip that removal as well.
+                unlink: async (path) => {
+                    if (isSkipped(path)) return;
+                    return promises.unlink(path);
                 },
             },
         };

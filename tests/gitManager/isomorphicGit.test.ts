@@ -519,6 +519,7 @@ describe("IsomorphicGit merge state", () => {
     it("writes only files that differ between both sides when materializing a conflict", async () => {
         const repo = withCleanup(await createRepoWithOrigin());
         await repo.writeAndCommit("unrelated.md", "base\n", "unrelated file");
+        await repo.writeAndCommit("sub/nested.md", "base\n", "nested file");
         await repo.git.checkoutLocalBranch("theirs");
         await repo.writeAndCommit("note.md", "theirs\n", "their change");
         await repo.writeAndCommit("added.md", "added\n", "their addition");
@@ -557,7 +558,18 @@ describe("IsomorphicGit merge state", () => {
         await expect(
             readFile(path.join(repo.repoPath, "added.md"), "utf8")
         ).resolves.toBe("added\n");
-        expect((await manager.status()).conflicted).toEqual(["note.md"]);
+        // Skipped files must keep their content, not be removed.
+        await expect(
+            readFile(path.join(repo.repoPath, "unrelated.md"), "utf8")
+        ).resolves.toBe("base\n");
+        await expect(
+            readFile(path.join(repo.repoPath, "sub/nested.md"), "utf8")
+        ).resolves.toBe("base\n");
+        const status = await manager.status();
+        expect(status.conflicted).toEqual(["note.md"]);
+        expect(status.changed.map((file) => file.path)).not.toContain(
+            "unrelated.md"
+        );
     });
 });
 
