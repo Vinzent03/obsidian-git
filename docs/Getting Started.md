@@ -20,7 +20,7 @@ To clone, you have to use a remote URL. This can be one of two protocols: either
 1. Follow the [[Installation]] instructions for your operating system
 2. Setup [[Authentication]]
 3. Git can only clone a remote repo in a new folder. Thus you have two options
-    - Use the "Clone an exising remote repository" command to clone your repo into a subfolder of your vault. You then have again two choices
+    - Use the "Clone an existing remote repository" command to clone your repo into a subfolder of your vault. You then have again two choices
         - Move all your files from the new folder (including `.git` !) into your vault root.
         - Open your new subfolder as a new vault. You may have to install the plugin again.
     - Run `git clone <your-remote-url>` in the command line wherever you want your vault to be located.
