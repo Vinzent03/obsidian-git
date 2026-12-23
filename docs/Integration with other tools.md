@@ -22,6 +22,14 @@ Git Large File Storage is supported, but may need a bit configuration for the pl
 ## Windows
 There is no need to change anything for the plugin, because git-lfs is installed with Git for Windows and should be available if Git is available as well.
 
+## Mobile
+
+Git LFS works without any installation. It needs an HTTPS remote and uses the username and token of your Git server. A separate LFS server (`lfs.url`) is not supported.
+
+- A file is downloaded once you open it or a note that embeds it. Until then, it is a small pointer file.
+- New and changed files that `.gitattributes` assigns to LFS are uploaded before each push.
+- Files are held in memory while they are transferred, so very large files may fail on some devices.
+
 # GPG Signing
 
 GitHub provides a great [documentation about GPG](https://docs.github.com/en/authentication/managing-commit-signature-verification/generating-a-new-gpg-key), which should work with Obsidian as well.

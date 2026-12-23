@@ -5,6 +5,7 @@ import {
     FileSystemAdapter,
     Notice,
     Platform,
+    getLinkpath,
     Plugin,
     TFile,
     TFolder,
@@ -273,6 +274,11 @@ export default class ObsidianGit extends Plugin {
             this.app.workspace.on("active-leaf-change", (leaf) => {
                 this.onActiveLeafChange(leaf);
             })
+        );
+        this.registerEvent(
+            this.app.workspace.on("file-open", (file) =>
+                this.downloadLfsFilesOf(file)
+            )
         );
         this.registerEvent(
             this.app.vault.on("modify", () => {
@@ -652,6 +658,9 @@ export default class ObsidianGit extends Plugin {
                     // Notify the history view that Git is ready.
                     this.app.workspace.trigger("obsidian-git:refs-changed");
 
+                    // Obsidian opens the last file before Git is ready.
+                    this.downloadLfsFilesOf(this.app.workspace.getActiveFile());
+
                     if (
                         !fromReload &&
                         this.settings.autoPullOnBoot &&
@@ -781,6 +790,57 @@ export default class ObsidianGit extends Plugin {
 
     openRebaseConflictHelp(): void {
         new RebaseConflictModal(this).open();
+    }
+
+    /**
+     * Native Git downloads LFS files itself. On mobile that would fill the
+     * device, so a file is downloaded once it or a note embedding it is opened.
+     */
+    private downloadLfsFilesOf(file: TFile | null): void {
+        const gitManager = this.gitManager;
+        if (!(gitManager instanceof IsomorphicGit)) return;
+        if (!file || !this.gitReady) return;
+
+        const embeds =
+            this.app.metadataCache
+                .getFileCache(file)
+                ?.embeds?.map((embed) =>
+                    this.app.metadataCache.getFirstLinkpathDest(
+                        getLinkpath(embed.link),
+                        file.path
+                    )
+                ) ?? [];
+        const files = [file, ...embeds].filter(
+            (candidate) => candidate != null
+        );
+        this.promiseQueue.addTask(async () => {
+            try {
+                const count = await gitManager.downloadLfsFiles(
+                    files.map(({ path }) => path)
+                );
+                if (count > 0) this.reloadBrokenImages(files);
+            } catch (error) {
+                this.displayError(error);
+            }
+        });
+    }
+
+    /** Obsidian doesn't retry an image that was a pointer when it was shown. */
+    private reloadBrokenImages(files: TFile[]): void {
+        const address = (url: string) => url.split("?")[0] ?? url;
+        const addresses = new Set(
+            files.map((file) => address(this.app.vault.getResourcePath(file)))
+        );
+        this.app.workspace.iterateAllLeaves((leaf) => {
+            for (const image of leaf.view.containerEl.findAll("img")) {
+                const { src, naturalWidth } = image as HTMLImageElement;
+                if (naturalWidth === 0 && addresses.has(address(src))) {
+                    // iOS addresses have no timestamp, and an unchanged one
+                    // would show the cached broken image again.
+                    image.setAttribute("src", `${address(src)}?${Date.now()}`);
+                }
+            }
+        });
     }
 
     onActiveLeafChange(leaf: WorkspaceLeaf | null): void {
