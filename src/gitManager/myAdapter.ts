@@ -1,6 +1,7 @@
 import type { DataAdapter, Stat, Vault } from "obsidian";
 import { normalizePath, TFile, TFolder } from "obsidian";
 import type ObsidianGit from "../main";
+import type { Lfs } from "./lfs/lfs";
 
 type BinaryData = ArrayBuffer | ArrayBufferView;
 type MyAdapterPromises = Pick<
@@ -107,7 +108,8 @@ export class MyAdapter {
 
     constructor(
         vault: Vault,
-        private readonly plugin: ObsidianGit
+        private readonly plugin: ObsidianGit,
+        private readonly lfs: Lfs
     ) {
         this.adapter = vault.adapter;
         this.vault = vault;
@@ -166,14 +168,17 @@ export class MyAdapter {
                 this.objectCache.set(path, data);
                 return data;
             }
-            const file = this.vault.getAbstractFileByPath(path);
-            if (file instanceof TFile) {
-                this.maybeLog("Reuse");
+            if (this.isGitPath(path)) return this.adapter.readBinary(path);
+            return this.lfs.clean(path, () => {
+                const file = this.vault.getAbstractFileByPath(path);
+                if (file instanceof TFile) {
+                    this.maybeLog("Reuse");
 
-                return this.vault.readBinary(file);
-            } else {
-                return this.adapter.readBinary(path);
-            }
+                    return this.vault.readBinary(file);
+                } else {
+                    return this.adapter.readBinary(path);
+                }
+            });
         }
     }
     async writeFile(path: string, data: string | BinaryData) {
@@ -401,6 +406,7 @@ export class MyAdapter {
 
     async saveAndClear(): Promise<void> {
         this.gitListings.clear();
+        this.lfs.clearAttributes();
         if (this.index !== undefined) {
             await this.adapter.writeBinary(this.getIndexPath(), this.index, {
                 ctime: this.indexctime,

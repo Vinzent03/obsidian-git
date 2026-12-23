@@ -40,6 +40,8 @@ import {
 } from "../autoCommitGlobs";
 import { splitRemoteBranch, worthWalking } from "../utils";
 import { GitManager } from "./gitManager";
+import type { LfsEndpoint } from "./lfs/client";
+import { Lfs } from "./lfs/lfs";
 import { MyAdapter } from "./myAdapter";
 import diff3Merge from "diff3";
 
@@ -72,7 +74,10 @@ export class IsomorphicGit extends GitManager {
         "123": "MM",
     };
     private readonly noticeLength = 999_999;
-    private readonly fs = new MyAdapter(this.app.vault, this.plugin);
+    private readonly lfs = new Lfs(this.app.vault, this.plugin, () =>
+        this.getLfsEndpoint()
+    );
+    private readonly fs = new MyAdapter(this.app.vault, this.plugin, this.lfs);
 
     constructor(plugin: ObsidianGit) {
         super(plugin);
@@ -331,7 +336,9 @@ export class IsomorphicGit extends GitManager {
         }
         if (await this.app.vault.adapter.exists(vaultPath)) {
             await this.wrapFS(
-                git.add({ ...this.getRepo(), filepath: gitPath })
+                this.lfs.whileStaging(() =>
+                    git.add({ ...this.getRepo(), filepath: gitPath })
+                )
             );
         } else {
             await this.wrapFS(
@@ -363,7 +370,9 @@ export class IsomorphicGit extends GitManager {
         const isSelected = selection
             ? createAutoCommitPathSelector(selection)
             : () => true;
-        await this.stageFiles(files.filter((file) => isSelected(file.path)));
+        await this.lfs.whileStaging(() =>
+            this.stageFiles(files.filter((file) => isSelected(file.path)))
+        );
     }
 
     private async stageFiles(
@@ -753,6 +762,11 @@ export class IsomorphicGit extends GitManager {
 
                 const remote = await this.getCurrentRemote();
 
+                // Other devices can't check out a commit whose LFS files are
+                // missing on the server, so a failed upload stops the push.
+                progressNotice?.setMessage("Uploading LFS files");
+                await this.lfs.uploadPending();
+
                 await this.wrapFS(
                     git.push({
                         ...this.getRepo(),
@@ -914,6 +928,36 @@ export class IsomorphicGit extends GitManager {
         } finally {
             progressNotice?.hide();
         }
+    }
+
+    /** Downloads those of `paths` that are still LFS pointers. */
+    downloadLfsFiles(paths: string[]): Promise<number> {
+        return this.lfs.download(paths);
+    }
+
+    private async getLfsEndpoint(): Promise<LfsEndpoint> {
+        const remote = await this.getCurrentRemote();
+        const remoteUrl = await this.getRemoteUrl(remote);
+        if (!remoteUrl) throw new Error(`Remote ${remote} has no URL.`);
+
+        const server = new URL(remoteUrl);
+        const username =
+            decodeURIComponent(server.username) ||
+            this.plugin.localStorage.getUsername();
+        const password =
+            decodeURIComponent(server.password) ||
+            this.plugin.gitServerPassword.get();
+        server.username = server.password = "";
+
+        const url = server.href
+            .replace(/\/+$/, "")
+            .replace(/(\.git)?$/, ".git");
+        return {
+            url: `${url}/info/lfs`,
+            authorization: password
+                ? `Basic ${Buffer.from(`${username ?? ""}:${password}`).toString("base64")}`
+                : undefined,
+        };
     }
 
     async setConfig(
@@ -1170,6 +1214,7 @@ export class IsomorphicGit extends GitManager {
         const [remote, branch] = splitRemoteBranch(remoteBranch);
         const branchInfo = await this.branchInfo();
 
+        await this.lfs.uploadPending();
         await this.wrapFS(
             git.push({
                 ...this.getRepo(),

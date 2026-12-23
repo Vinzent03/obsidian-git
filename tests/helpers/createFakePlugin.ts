@@ -20,6 +20,7 @@ export function createFakePlugin(): FakePlugin {
         app: {
             workspace: {
                 trigger: vi.fn(),
+                getActiveFile: () => null,
             },
         },
         settings: {},
