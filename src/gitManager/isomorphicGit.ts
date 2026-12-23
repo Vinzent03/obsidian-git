@@ -189,10 +189,7 @@ export class IsomorphicGit extends GitManager {
     async status(opts?: { path?: string }): Promise<Status> {
         let notice: Notice | undefined;
         const timeout = window.setTimeout(() => {
-            notice = new Notice(
-                "This takes longer: Getting status",
-                this.noticeLength
-            );
+            notice = this.showNotice("This takes longer: Getting status");
         }, 20000);
         try {
             const statusOpts = { ...this.getRepo() } as Parameters<
@@ -1355,10 +1352,7 @@ export class IsomorphicGit extends GitManager {
     async getUnstagedFiles(base = "."): Promise<UnstagedFile[]> {
         let notice: Notice | undefined;
         const timeout = window.setTimeout(() => {
-            notice = new Notice(
-                "This takes longer: Getting status",
-                this.noticeLength
-            );
+            notice = this.showNotice("This takes longer: Getting status");
         }, 20000);
         try {
             const repo = this.getRepo();
