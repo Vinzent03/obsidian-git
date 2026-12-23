@@ -60,23 +60,38 @@ export function mayTriggerFileMenu(
     source: string
 ) {
     if (event.button == 2) {
-        const file = app.vault.getAbstractFileByPath(filePath);
-        if (file != null) {
-            const fileMenu = new Menu();
-            app.workspace.trigger("file-menu", fileMenu, file, source, view);
-            fileMenu.showAtPosition({ x: event.pageX, y: event.pageY });
-        } else {
-            const fileMenu = new Menu();
-            app.workspace.trigger(
-                "obsidian-git:menu",
-                fileMenu,
-                filePath,
-                source,
-                view
-            );
-            fileMenu.showAtPosition({ x: event.pageX, y: event.pageY });
-        }
+        showFileMenu(
+            app,
+            { x: event.pageX, y: event.pageY },
+            filePath,
+            view,
+            source
+        );
     }
+}
+
+/** Shows the file menu of a vault path, also for files missing from the vault. */
+export function showFileMenu(
+    app: App,
+    position: { x: number; y: number },
+    filePath: string,
+    view: WorkspaceLeaf,
+    source: string
+): void {
+    const fileMenu = new Menu();
+    const file = app.vault.getAbstractFileByPath(filePath);
+    if (file != null) {
+        app.workspace.trigger("file-menu", fileMenu, file, source, view);
+    } else {
+        app.workspace.trigger(
+            "obsidian-git:menu",
+            fileMenu,
+            filePath,
+            source,
+            view
+        );
+    }
+    fileMenu.showAtPosition(position);
 }
 
 /**
