@@ -1581,6 +1581,344 @@ describe("SimpleGit.pull", () => {
         expect(plugin.displayError).not.toHaveBeenCalled();
         expect(plugin.app.workspace.trigger).not.toHaveBeenCalled();
     });
+
+    it("updates submodules via their tracking branches when refs/remotes/<remote>/HEAD is missing (#806)", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        const allowFileProtocol = {
+            unsafe: { allowUnsafeProtocolOverride: true },
+        };
+
+        // Leaf submodule remote whose HEAD points to unborn master while commits live on dev
+        const leafRemotePath = path.join(repo.dir, "remote-leaf.git");
+        await simpleGit(repo.dir).raw([
+            "init",
+            "--bare",
+            "-b",
+            "master",
+            leafRemotePath,
+        ]);
+        const leafAuthorPath = path.join(repo.dir, "leaf-author");
+        mkdirSync(leafAuthorPath);
+        const leafAuthorGit = simpleGit(leafAuthorPath);
+        await leafAuthorGit.raw(["init", "-b", "dev"]);
+        await leafAuthorGit.addConfig("user.email", "test@example.com");
+        await leafAuthorGit.addConfig("user.name", "Test User");
+        writeFileSync(path.join(leafAuthorPath, "leaf.md"), "leaf v1\n");
+        await leafAuthorGit.add("leaf.md");
+        await leafAuthorGit.commit("leaf v1");
+        await leafAuthorGit.addRemote("origin", leafRemotePath);
+        await leafAuthorGit.push(["-u", "origin", "dev", "--quiet"]);
+
+        // Parent submodule remote whose HEAD points to unborn master while commits live on mainSub
+        const midRemotePath = path.join(repo.dir, "remote-mid.git");
+        await simpleGit(repo.dir).raw([
+            "init",
+            "--bare",
+            "-b",
+            "master",
+            midRemotePath,
+        ]);
+        const midAuthorPath = path.join(repo.dir, "mid-author");
+        mkdirSync(midAuthorPath);
+        const midAuthorGit = simpleGit(midAuthorPath, allowFileProtocol);
+        await midAuthorGit.raw(["init", "-b", "mainSub"]);
+        await midAuthorGit.addConfig("user.email", "test@example.com");
+        await midAuthorGit.addConfig("user.name", "Test User");
+        await midAuthorGit.raw([
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "-b",
+            "dev",
+            leafRemotePath,
+            path.join(midAuthorPath, "nested/leaf"),
+        ]);
+        await midAuthorGit.raw([
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--name",
+            "custom_leaf",
+            leafRemotePath,
+            "nested/leaf",
+        ]);
+        writeFileSync(path.join(midAuthorPath, "mid.md"), "mid v1\n");
+        await midAuthorGit.add("mid.md");
+        await midAuthorGit.commit("mid v1");
+        await midAuthorGit.addRemote("origin", midRemotePath);
+        await midAuthorGit.push(["-u", "origin", "mainSub", "--quiet"]);
+
+        // Register parent + nested submodule in the vault repo without refs/remotes/origin/HEAD
+        const subInRepoPath = path.join(repo.repoPath, "emrd113_brain");
+        await simpleGit(repo.repoPath, allowFileProtocol).raw([
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "-b",
+            "mainSub",
+            midRemotePath,
+            subInRepoPath,
+        ]);
+        const nestedInRepoPath = path.join(subInRepoPath, "nested/leaf");
+        await simpleGit(subInRepoPath, allowFileProtocol).raw([
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "-b",
+            "dev",
+            leafRemotePath,
+            nestedInRepoPath,
+        ]);
+        await simpleGit(subInRepoPath).raw(["submodule", "init"]);
+        await simpleGit(repo.repoPath, allowFileProtocol).raw([
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            midRemotePath,
+            "emrd113_brain",
+        ]);
+        await repo.git.commit("add submodule");
+        await repo.git.push(["--quiet"]);
+
+        await simpleGit(repo.repoPath, allowFileProtocol).addConfig(
+            "protocol.file.allow",
+            "always"
+        );
+        await simpleGit(subInRepoPath, allowFileProtocol).addConfig(
+            "protocol.file.allow",
+            "always"
+        );
+        await simpleGit(nestedInRepoPath, allowFileProtocol).addConfig(
+            "protocol.file.allow",
+            "always"
+        );
+
+        expect(
+            (
+                await simpleGit(subInRepoPath).raw([
+                    "for-each-ref",
+                    "--format=%(refname)",
+                    "refs/remotes/origin/HEAD",
+                ])
+            ).trim()
+        ).toBe("");
+
+        // Advance both submodule remotes
+        writeFileSync(path.join(leafAuthorPath, "leaf.md"), "leaf v2\n");
+        await leafAuthorGit.add("leaf.md");
+        await leafAuthorGit.commit("leaf v2");
+        await leafAuthorGit.push(["--quiet"]);
+
+        writeFileSync(path.join(midAuthorPath, "mid.md"), "mid v2\n");
+        await midAuthorGit.add("mid.md");
+        await midAuthorGit.commit("mid v2");
+        await midAuthorGit.push(["--quiet"]);
+
+        plugin.settings.updateSubmodules = true;
+        await expect(manager.pull()).resolves.toEqual({ status: "up-to-date" });
+
+        expect(readFileSync(path.join(subInRepoPath, "mid.md"), "utf8")).toBe(
+            "mid v2\n"
+        );
+        expect(
+            readFileSync(path.join(nestedInRepoPath, "leaf.md"), "utf8")
+        ).toBe("leaf v2\n");
+    }, 15000);
+
+    it("falls back to the remote HEAD symref for a detached submodule without local origin/HEAD", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext()
+        );
+        const allowFileProtocol = {
+            unsafe: { allowUnsafeProtocolOverride: true },
+        };
+
+        const subRemotePath = path.join(repo.dir, "remote-detached.git");
+        await simpleGit(repo.dir).raw([
+            "init",
+            "--bare",
+            "-b",
+            "main",
+            subRemotePath,
+        ]);
+        const subAuthorPath = path.join(repo.dir, "detached-author");
+        mkdirSync(subAuthorPath);
+        const subAuthorGit = simpleGit(subAuthorPath);
+        await subAuthorGit.raw(["init", "-b", "main"]);
+        await subAuthorGit.addConfig("user.email", "test@example.com");
+        await subAuthorGit.addConfig("user.name", "Test User");
+        writeFileSync(path.join(subAuthorPath, "sub.md"), "v1\n");
+        await subAuthorGit.add("sub.md");
+        await subAuthorGit.commit("v1");
+        await subAuthorGit.addRemote("origin", subRemotePath);
+        await subAuthorGit.push(["-u", "origin", "main", "--quiet"]);
+
+        await simpleGit(repo.repoPath, allowFileProtocol).raw([
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            subRemotePath,
+            "sub",
+        ]);
+        await repo.git.commit("add sub");
+        await repo.git.push(["--quiet"]);
+
+        const subInRepoPath = path.join(repo.repoPath, "sub");
+        const subGit = simpleGit(subInRepoPath, {
+            allowConfig: ["remote.origin.followRemoteHead"],
+        });
+        await subGit.raw(["checkout", "--detach", "HEAD"]);
+        await subGit.raw([
+            "update-ref",
+            "-d",
+            "--no-deref",
+            "refs/remotes/origin/HEAD",
+        ]);
+        await subGit.addConfig("remote.origin.followRemoteHead", "never");
+        await simpleGit(repo.repoPath, allowFileProtocol).addConfig(
+            "protocol.file.allow",
+            "always"
+        );
+        await simpleGit(subInRepoPath, allowFileProtocol).addConfig(
+            "protocol.file.allow",
+            "always"
+        );
+
+        writeFileSync(path.join(subAuthorPath, "sub.md"), "v2\n");
+        await subAuthorGit.add("sub.md");
+        await subAuthorGit.commit("v2");
+        await subAuthorGit.push(["--quiet"]);
+
+        plugin.settings.updateSubmodules = true;
+        await expect(manager.pull()).resolves.toEqual({ status: "up-to-date" });
+        expect(readFileSync(path.join(subInRepoPath, "sub.md"), "utf8")).toBe(
+            "v2\n"
+        );
+    }, 15000);
+
+    it("preserves explicit submodule.<name>.branch and respects limitToVault", async () => {
+        const { repo, plugin, manager } = withCleanup(
+            await createSimpleGitTestContext({
+                getVaultOptions: (r) => {
+                    mkdirSync(path.join(r.repoPath, "obsidian/vault"), {
+                        recursive: true,
+                    });
+                    r.write("obsidian/vault/note.md", "vault\n");
+                    return {
+                        vaultPath: path.join(r.repoPath, "obsidian/vault"),
+                    };
+                },
+            })
+        );
+        const allowFileProtocol = {
+            unsafe: { allowUnsafeProtocolOverride: true },
+        };
+
+        const subRemotePath = path.join(repo.dir, "remote-scoped.git");
+        await simpleGit(repo.dir).raw([
+            "init",
+            "--bare",
+            "-b",
+            "master",
+            subRemotePath,
+        ]);
+        const subAuthorPath = path.join(repo.dir, "scoped-author");
+        mkdirSync(subAuthorPath);
+        const subAuthorGit = simpleGit(subAuthorPath);
+        await subAuthorGit.raw(["init", "-b", "main"]);
+        await subAuthorGit.addConfig("user.email", "test@example.com");
+        await subAuthorGit.addConfig("user.name", "Test User");
+        writeFileSync(path.join(subAuthorPath, "item.md"), "base\n");
+        await subAuthorGit.add("item.md");
+        await subAuthorGit.commit("base");
+        await subAuthorGit.addRemote("origin", subRemotePath);
+        await subAuthorGit.push(["-u", "origin", "main", "--quiet"]);
+        await subAuthorGit.checkoutLocalBranch("release");
+        await subAuthorGit.push(["-u", "origin", "release", "--quiet"]);
+
+        const inVaultSubPath = path.join(repo.repoPath, "obsidian/vault/sub");
+        const explicitSubPath = path.join(
+            repo.repoPath,
+            "obsidian/vault/explicit-sub"
+        );
+        const outVaultSubPath = path.join(repo.repoPath, "outside-sub");
+        for (const [relPath, absPath] of [
+            ["obsidian/vault/sub", inVaultSubPath],
+            ["obsidian/vault/explicit-sub", explicitSubPath],
+            ["outside-sub", outVaultSubPath],
+        ] as const) {
+            await simpleGit(repo.repoPath, allowFileProtocol).raw([
+                "-c",
+                "protocol.file.allow=always",
+                "clone",
+                "-b",
+                "main",
+                subRemotePath,
+                absPath,
+            ]);
+            await simpleGit(repo.repoPath, allowFileProtocol).raw([
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                subRemotePath,
+                relPath,
+            ]);
+            await simpleGit(absPath, allowFileProtocol).addConfig(
+                "protocol.file.allow",
+                "always"
+            );
+        }
+        // Configure explicit branch = release in .gitmodules only for explicit-sub
+        await simpleGit(repo.repoPath, {
+            allowConfig: ["submodule.*.branch"],
+        }).raw([
+            "config",
+            "--file",
+            ".gitmodules",
+            "submodule.obsidian/vault/explicit-sub.branch",
+            "release",
+        ]);
+        await repo.git.add(["-A"]);
+        await repo.git.commit("add scoped submodules");
+        await repo.git.push(["--quiet"]);
+        await simpleGit(repo.repoPath, allowFileProtocol).addConfig(
+            "protocol.file.allow",
+            "always"
+        );
+
+        // Advance both main and release differently on remote
+        await subAuthorGit.checkout("main");
+        writeFileSync(path.join(subAuthorPath, "item.md"), "main-v2\n");
+        await subAuthorGit.add("item.md");
+        await subAuthorGit.commit("main v2");
+        await subAuthorGit.push(["--quiet"]);
+
+        await subAuthorGit.checkout("release");
+        writeFileSync(path.join(subAuthorPath, "item.md"), "release-v2\n");
+        await subAuthorGit.add("item.md");
+        await subAuthorGit.commit("release v2");
+        await subAuthorGit.push(["--quiet"]);
+
+        plugin.settings.updateSubmodules = true;
+        plugin.settings.limitToVault = true;
+
+        await expect(manager.pull()).resolves.toEqual({ status: "up-to-date" });
+        expect(readFileSync(path.join(inVaultSubPath, "item.md"), "utf8")).toBe(
+            "main-v2\n"
+        );
+        expect(
+            readFileSync(path.join(explicitSubPath, "item.md"), "utf8")
+        ).toBe("release-v2\n");
+        expect(
+            readFileSync(path.join(outVaultSubPath, "item.md"), "utf8")
+        ).toBe("base\n");
+    }, 15000);
 });
 
 describe("SimpleGit.push", () => {
