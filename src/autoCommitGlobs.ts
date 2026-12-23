@@ -22,7 +22,7 @@ export function parseAutoCommitGlobs(setting: string): string[] {
 }
 
 /** Git treats parentheses literally. Preserve existing escape sequences. */
-function escapeGlobParentheses(glob: string): string {
+export function escapeGlobParentheses(glob: string): string {
     return glob.replace(/\\.|[()]/g, (token) =>
         token.length === 1 ? `\\${token}` : token
     );
