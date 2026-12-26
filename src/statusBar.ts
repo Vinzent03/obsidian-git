@@ -74,10 +74,7 @@ export class StatusBar {
 
     private displayState() {
         //Messages have to be removed before the state is set
-        if (
-            this.statusBarEl.getText().length > 3 ||
-            !this.statusBarEl.hasChildNodes()
-        ) {
+        if (!this.statusBarEl.contains(this.iconEl)) {
             this.statusBarEl.empty();
 
             this.conflictEl = this.statusBarEl.createDiv({
@@ -109,7 +106,7 @@ export class StatusBar {
 
         const { mergeInProgress, rebaseInProgress } = this.plugin.state;
         if (mergeInProgress || rebaseInProgress) {
-            setIcon(
+            this.showIcon(
                 this.conflictEl,
                 rebaseInProgress ? "git-branch" : "git-merge"
             );
@@ -125,7 +122,7 @@ export class StatusBar {
         }
 
         if (this.plugin.localStorage.getPausedAutomatics()) {
-            setIcon(this.pausedEl, "pause-circle");
+            this.showIcon(this.pausedEl, "pause-circle");
             this.pausedEl.ariaLabel =
                 "Automatic routines are currently paused.";
             this.pausedEl.addClass(this.base + "paused");
@@ -138,7 +135,7 @@ export class StatusBar {
             this.statusBarEl.ariaLabel = this.getProgressTooltip(
                 "Git operation in progress..."
             );
-            setIcon(this.iconEl, this.getProgressIcon());
+            this.showIcon(this.iconEl, this.getProgressIcon());
             this.displayProgressText();
             this.statusBarEl.addClass(this.base + "progress");
             this.addConflictHelpToTooltip();
@@ -151,21 +148,21 @@ export class StatusBar {
                 break;
             case GitOperation.commit:
                 this.statusBarEl.ariaLabel = "Committing changes...";
-                setIcon(this.iconEl, "git-commit");
+                this.showIcon(this.iconEl, "git-commit");
                 this.textEl.empty();
                 this.statusBarEl.addClass(this.base + "commit");
                 break;
             case GitOperation.push:
                 this.statusBarEl.ariaLabel =
                     this.getProgressTooltip("Pushing changes...");
-                setIcon(this.iconEl, "upload");
+                this.showIcon(this.iconEl, "upload");
                 this.displayProgressText();
                 this.statusBarEl.addClass(this.base + "push");
                 break;
             case GitOperation.pull:
                 this.statusBarEl.ariaLabel =
                     this.getProgressTooltip("Pulling changes...");
-                setIcon(this.iconEl, "download");
+                this.showIcon(this.iconEl, "download");
                 this.displayProgressText();
                 this.statusBarEl.addClass(this.base + "pull");
                 break;
@@ -173,7 +170,7 @@ export class StatusBar {
                 this.statusBarEl.ariaLabel = this.getProgressTooltip(
                     "Fetching from remote..."
                 );
-                setIcon(this.iconEl, "download");
+                this.showIcon(this.iconEl, "download");
                 this.displayProgressText();
                 this.statusBarEl.addClass(this.base + "fetch");
                 break;
@@ -181,13 +178,13 @@ export class StatusBar {
                 this.statusBarEl.ariaLabel = this.getProgressTooltip(
                     "Checking out branch..."
                 );
-                setIcon(this.iconEl, "git-branch");
+                this.showIcon(this.iconEl, "git-branch");
                 this.displayProgressText();
                 this.statusBarEl.addClass(this.base + "checkout");
                 break;
             default:
                 this.statusBarEl.ariaLabel = "Failed on initialization!";
-                setIcon(this.iconEl, "alert-triangle");
+                this.showIcon(this.iconEl, "alert-triangle");
                 this.textEl.empty();
                 this.statusBarEl.addClass(this.base + "failed-init");
                 break;
@@ -214,12 +211,20 @@ export class StatusBar {
         this.statusBarEl.ariaLabel = current ? `${help}\n${current}` : help;
     }
 
+    // `display` runs every second. Replacing an unchanged icon or text makes the
+    // window repaint, so only touch them when they differ.
+    private showIcon(el: HTMLElement, icon: string): void {
+        if (el.dataset.icon === icon && el.hasChildNodes()) return;
+        setIcon(el, icon);
+        el.dataset.icon = icon;
+    }
+
+    private showText(text: string): void {
+        if (this.textEl.getText() !== text) this.textEl.setText(text);
+    }
+
     private displayProgressText(): void {
-        if (this.progress) {
-            this.textEl.setText(this.getCompactProgressText());
-        } else {
-            this.textEl.empty();
-        }
+        this.showText(this.getCompactProgressText());
     }
 
     private getProgressTooltip(fallback: string): string {
@@ -268,7 +273,7 @@ export class StatusBar {
     private displayFromNow(): void {
         if (!this.plugin.gitReady) {
             this.statusBarEl.ariaLabel = "Git is not ready";
-            setIcon(this.iconEl, "alert-triangle");
+            this.showIcon(this.iconEl, "alert-triangle");
             this.textEl.empty();
             this.statusBarEl.addClass(this.base + "failed-init");
             return;
@@ -292,17 +297,15 @@ export class StatusBar {
         }
 
         if (offlineMode) {
-            setIcon(this.iconEl, "globe");
+            this.showIcon(this.iconEl, "globe");
         } else {
-            setIcon(this.iconEl, "check");
+            this.showIcon(this.iconEl, "check");
         }
         if (
             this.plugin.settings.changedFilesInStatusBar &&
             this.plugin.cachedStatus
         ) {
-            this.textEl.setText(
-                this.plugin.cachedStatus.changed.length.toString()
-            );
+            this.showText(this.plugin.cachedStatus.changed.length.toString());
         } else {
             this.textEl.empty();
         }
