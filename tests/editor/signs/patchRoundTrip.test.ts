@@ -149,3 +149,62 @@ describe("patches generated from computed hunks", () => {
         }
     });
 });
+
+describe("inverted patches generated from the last hunk", () => {
+    it.each([
+        {
+            name: "restores a deleted line below added lines",
+            oldText: "one\ntwo\nthree\nfour\n",
+            newText: "new\nlines\none\ntwo\nfour\n",
+            expected: "new\nlines\none\ntwo\nthree\nfour\n",
+        },
+        {
+            name: "restores a deleted line below deleted lines",
+            oldText: "old\nlines\none\ntwo\nthree\nfour\n",
+            newText: "one\ntwo\nfour\n",
+            expected: "one\ntwo\nthree\nfour\n",
+        },
+        {
+            name: "removes an added line that also exists above",
+            oldText: "same\none\ntwo\nthree\n",
+            newText: "new\nlines\nsame\none\ntwo\nsame\nthree\n",
+            expected: "new\nlines\nsame\none\ntwo\nthree\n",
+        },
+        {
+            name: "reverts a changed line that also exists above",
+            oldText: "same\none\ntwo\nthree\n",
+            newText: "new\nlines\nsame\none\nsame\nthree\n",
+            expected: "new\nlines\nsame\none\ntwo\nthree\n",
+        },
+    ])("$name", ({ oldText, newText, expected }) => {
+        const dir = createTempDirectory();
+        try {
+            const file = path.join(dir, "note.md");
+            const patchFile = path.join(dir, "change.patch");
+            writeFileSync(file, newText);
+
+            const { hunks } = computeHunks(
+                oldText,
+                newText,
+                undefined,
+                undefined
+            );
+            expect(hunks).toHaveLength(2);
+            const patch = Hunks.createPatch(
+                "note.md",
+                [hunks[1]!],
+                "100644",
+                true
+            ).join("\n");
+            writeFileSync(patchFile, patch + "\n");
+
+            execFileSync("git", ["apply", "--unidiff-zero", patchFile], {
+                cwd: dir,
+            });
+
+            expect(readFileSync(file, "utf8")).toBe(expected);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
