@@ -442,7 +442,9 @@ export class IsomorphicGit extends GitManager {
                 files = status.changed
                     .filter(
                         (file) =>
-                            file.workingDir != "U" && file.path.startsWith(dir)
+                            file.workingDir != "U" &&
+                            (file.path === dir ||
+                                file.path.startsWith(`${dir}/`))
                     )
                     .map((file) => file.path);
             } else {
