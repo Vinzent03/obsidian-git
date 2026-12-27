@@ -123,6 +123,25 @@ describe.each(gitManagerBackends)("$name GitManager contract", (backend) => {
         expect(status.staged.map((file) => file.path)).toEqual(["staged.md"]);
     });
 
+    it("discards only files inside the requested directory", async () => {
+        context = await backend.create();
+        const { manager, repo } = context;
+        await repo.writeAndCommit(
+            "foo/note.md",
+            "base\n",
+            "add directory file"
+        );
+        await repo.writeAndCommit("foobar.md", "base\n", "add sibling file");
+        repo.write("foo/note.md", "changed\n");
+        repo.write("foobar.md", "changed\n");
+
+        const status = await manager.status();
+        await manager.discardAll({ dir: "foo", status });
+
+        expect(await repo.show("HEAD:foo/note.md")).toBe("base");
+        expect(await repo.statusPorcelain()).toBe("M foobar.md");
+    });
+
     it("reads a file snapshot from a commit without changing the working tree", async () => {
         context = await backend.create();
         const { manager, plugin, repo } = context;
