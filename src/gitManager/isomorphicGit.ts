@@ -787,15 +787,24 @@ export class IsomorphicGit extends GitManager {
             return 0;
         }
 
-        const localCommit = await this.resolveRef(currentBranch);
-        const upstreamCommit = await this.resolveRef(trackingBranch);
-
-        const changedFilesCount = await this.getFileChangesCount(
-            localCommit,
-            upstreamCommit
+        const [localCommits, upstreamCommits] = await this.wrapFS(
+            (async () => {
+                const cache = {};
+                const local = await git.log({
+                    ...this.getRepo(),
+                    ref: currentBranch,
+                    cache,
+                });
+                const upstream = await git.log({
+                    ...this.getRepo(),
+                    ref: trackingBranch,
+                    cache,
+                });
+                return [local, upstream] as const;
+            })()
         );
-
-        return changedFilesCount;
+        const upstreamOids = new Set(upstreamCommits.map(({ oid }) => oid));
+        return localCommits.filter(({ oid }) => !upstreamOids.has(oid)).length;
     }
 
     async canPush(): Promise<boolean> {
