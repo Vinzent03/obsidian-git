@@ -1268,11 +1268,7 @@ export class SimpleGit extends GitManager {
             return 0;
         }
 
-        const remoteChangedFiles = (
-            await this.git.diffSummary([currentBranch, pushTarget.ref, "--"])
-        ).changed;
-
-        return remoteChangedFiles;
+        return this.countCommits(`${pushTarget.ref}..${currentBranch}`);
     }
 
     async canPush(): Promise<boolean> {

@@ -123,6 +123,20 @@ describe.each(gitManagerBackends)("$name GitManager contract", (backend) => {
         expect(status.staged.map((file) => file.path)).toEqual(["staged.md"]);
     });
 
+    it("counts unpushed commits when several commits change one file", async () => {
+        context = await backend.create();
+        const { manager, repo } = context;
+
+        await repo.appendAndCommit("note.md", "first\n", "first local commit");
+        await repo.appendAndCommit(
+            "note.md",
+            "second\n",
+            "second local commit"
+        );
+
+        expect(await manager.getUnpushedCommits()).toBe(2);
+    });
+
     it("reads a file snapshot from a commit without changing the working tree", async () => {
         context = await backend.create();
         const { manager, plugin, repo } = context;
