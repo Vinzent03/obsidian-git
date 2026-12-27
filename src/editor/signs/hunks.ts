@@ -273,11 +273,14 @@ export abstract class Hunks {
 
         hunks = structuredClone(hunks);
         for (const processHunk of hunks) {
-            let start = processHunk.removed.start;
+            // An inverted patch gets applied to the added side. Its line numbers
+            // differ from the removed side after hunks that add or remove lines.
+            let start = (invert ? processHunk.added : processHunk.removed)
+                .start;
             let preCount = processHunk.removed.count;
             let nowCount = processHunk.added.count;
 
-            if (processHunk.type === "add") {
+            if (processHunk.type === (invert ? "delete" : "add")) {
                 start = start + 1;
             }
 
