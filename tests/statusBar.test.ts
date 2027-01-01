@@ -137,7 +137,9 @@ describe("StatusBar", () => {
         expect(before).toEqual([{ icon: "upload" }, { text: "Pushing 41%" }]);
 
         statusBar.display();
-        content(el).forEach((leaf, i) => expect(leaf).toBe(before[i]));
+        const after = content(el);
+        expect(after).toHaveLength(before.length);
+        after.forEach((leaf, i) => expect(leaf).toBe(before[i]));
 
         statusBar.displayProgress({
             action: "Pushing",
