@@ -1038,9 +1038,9 @@ export class IsomorphicGit extends GitManager {
                 diff: {
                     changed: 0,
                     files: (
-                        await this.getFileChanges(
-                            log.commit.parent.first()!,
+                        await this.getCommitChanges(
                             log.oid,
+                            log.commit.parent.first(),
                             cache
                         )
                     ).map<DiffFile>((item) => {
@@ -1057,6 +1057,29 @@ export class IsomorphicGit extends GitManager {
             });
         }
         return entries;
+    }
+
+    /**
+     * Lists the files changed by a commit. The first commit of a repository and
+     * the oldest commit of a shallow clone have no parent to compare with, so
+     * all of their files count as added, like in `git log`.
+     */
+    private async getCommitChanges(
+        oid: string,
+        parent: string | undefined,
+        cache: object
+    ): Promise<WalkDifference[]> {
+        const repo = { ...this.getRepo(), cache };
+        if (parent !== undefined) {
+            try {
+                await this.wrapFS(git.readCommit({ ...repo, oid: parent }));
+                return this.getFileChanges(parent, oid, cache);
+            } catch (error) {
+                if (!(error instanceof Errors.NotFoundError)) throw error;
+            }
+        }
+        const files = await this.wrapFS(git.listFiles({ ...repo, ref: oid }));
+        return files.map((path) => ({ path, type: "A" }));
     }
 
     updateBasePath(basePath: string): Promise<void> {

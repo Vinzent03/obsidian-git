@@ -1,10 +1,11 @@
 import { statSync } from "fs";
 import { mkdir, readFile, stat } from "fs/promises";
 import path from "path";
+import { pathToFileURL } from "url";
 import git from "isomorphic-git";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withCleanup } from "../helpers/cleanup";
-import { GitConflictError } from "../../src/types";
+import { GitConflictError, type LogEntry } from "../../src/types";
 import {
     createRepoWithMergeConflict,
     createRepoWithOrigin,
@@ -935,4 +936,40 @@ describe("IsomorphicGit history memory", () => {
         // packfile indefinitely or return stale history after another commit.
         expect(packReads).toBe(2);
     }, 15000);
+});
+
+describe("IsomorphicGit.log", () => {
+    const listFiles = (logs: LogEntry[]) =>
+        logs.map((log) =>
+            log.diff.files.map((file) => `${file.status} ${file.path}`)
+        );
+
+    it("lists the files of the first commit as added", async () => {
+        const repo = withCleanup(await createRepoWithOrigin());
+        await repo.writeAndCommit("second.md", "second\n", "second");
+        const { manager } = createIsomorphicGitManager(repo.repoPath);
+
+        expect(listFiles(await manager.log())).toEqual([
+            ["A second.md"],
+            ["A note.md"],
+        ]);
+    });
+
+    it("reads the history of a shallow clone", async () => {
+        const repo = withCleanup(await createRepoWithOrigin());
+        await repo.writeAndCommit("second.md", "second\n", "second");
+        const shallow = path.join(repo.dir, "shallow");
+        await repo.raw([
+            "clone",
+            "--depth",
+            "1",
+            pathToFileURL(repo.repoPath).href,
+            shallow,
+        ]);
+        const { manager } = createIsomorphicGitManager(shallow);
+
+        expect(listFiles(await manager.log())).toEqual([
+            ["A note.md", "A second.md"],
+        ]);
+    });
 });
